@@ -1,5 +1,6 @@
 import api from '@/utils/request'
 import { reconcileVirtualCheckoutByOrder } from '@/api/pay'
+import type { StaffCustomOrderRead } from '@/utils/staffCustomOrder'
 
 function isTestEntry(name: string): boolean {
   const n = (name || '').trim().toLowerCase()
@@ -118,7 +119,8 @@ export interface PackageGroup {
   sort_order: number
 }
 
-export interface BossOrderListItem {
+export interface BossOrderListItem extends StaffCustomOrderRead {
+  checkout_payment?: { status: string; detail: string; payment_no?: string; cancel_requested?: boolean } | null
   source?: 'self' | 'staff' | 'legacy'
   payment_method?: string
   order_no: string
@@ -134,6 +136,7 @@ export interface BossOrderListItem {
   renewal_count?: number
   renewal_booked_hours?: number
   renewal_paid_amount?: number
+  renewal_total_amount?: number | string
   total_booked_hours?: number
   pending_renewal_order_no?: string | null
   can_renew?: boolean
@@ -244,7 +247,7 @@ function normalizePackageFromApi(pkg: BossPackage): BossPackage {
 function normalizeBossOrderDisplay(order: any) {
   if (!order) return order
   const rawGameId = order.game_id_raw ?? order.game_id ?? ''
-  const rawPackageName = order.package_name_raw ?? order.package_name ?? ''
+  const rawPackageName = order.content_mode === 'custom' ? order.service_name : (order.package_name_raw ?? order.package_name ?? '')
   const room = String(order.kook_room_number || '').trim()
   return {
     ...order,
@@ -294,6 +297,7 @@ export function createRenewal(orderNo: string, units = 1) { return api.post<Rene
 
 export async function getOrder(orderNo: string) {
   let order = normalizeBossOrderDisplay(await api.get<any>(`/boss/order/${orderNo}`))
+  if (order?.source === 'staff' || order?.payment_method === 'staff_offline') return order
   // Guarded combined checkout must never run the legacy virtual-payment reconciliation.
   if (order?.checkout?.contract_version === 'surcharge-v2' && Number(order.checkout.surcharge?.amount_diamonds) > 0) return order
   const pendingPayment = !order?.paid && ['待支付', 'pending_payment'].includes(String(order?.status || ''))

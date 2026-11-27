@@ -33,31 +33,41 @@ export interface VirtualPaymentOptions {
   query?: (no: string) => Promise<any>
 }
 
-async function waitForServerConfirmation(paymentNo: string, query: (no: string) => Promise<any> = queryVirtualPayment) {
+async function waitForServerConfirmation(paymentNo: string, query: (no: string) => Promise<any> = queryVirtualPayment, checkout = false, nativeFailure: any = null) {
   let latest: any = null
   let lastError: unknown = null
 
   for (let index = 0; index < 20; index += 1) {
+    let received = false
     try {
       latest = await query(paymentNo)
-      if (latest?.status === 'paid' || latest?.status === 'credited' || latest?.order_status === '已完成') return latest
+      received = true
+    } catch (error) {
+      if ((error as any)?.code === 'CHECKOUT_VIEW_CHANGED') throw error
+      lastError = error
+    }
+    if (received) {
+      if (latest?.checkout_cancel_requested) {
+        throw Object.assign(new Error(latest.detail || '取消申请已记录，款项正在核实'), {
+          checkoutCancelled: true, paymentNo, latestStatus: latest
+        })
+      }
+      if (latest?.status === 'paid' || (!checkout && latest?.status === 'credited')) return latest
+      if (nativeFailure && latest?.cash_payment_status === 'unpaid') throw nativeFailure
       if (latest?.status === 'closed' || latest?.status === 'failed') {
         throw new VirtualPaymentConfirmationPendingError(
           paymentNo,
-          '微信已返回付款成功，但服务器支付状态暂未同步，请勿重复支付',
+          nativeFailure ? '支付结果仍在确认，请勿重复支付' : '微信已返回付款成功，但服务器支付状态暂未同步，请勿重复支付',
           latest
         )
       }
-    } catch (error) {
-      if (isVirtualPaymentConfirmationPending(error)) throw error
-      lastError = error
     }
     await sleep(index < 5 ? 800 : 1200)
   }
 
   throw new VirtualPaymentConfirmationPendingError(
     paymentNo,
-    '微信付款已完成，服务器仍在确认订单状态，请勿重复支付',
+    nativeFailure ? '支付结果仍在确认，请勿重复支付' : '微信付款已完成，服务器仍在确认订单状态，请勿重复支付',
     latest,
     lastError
   )
@@ -95,16 +105,24 @@ export async function requestWechatVirtualPayment(params: MiniPaymentRequest, op
     }
   }
 
-  await new Promise<void>((resolve, reject) => {
-    api.fn.call(api.target, {
-      signData: params.signData,
-      paySig: params.paySig,
-      signature: params.signature,
-      mode: params.mode,
-      success: () => resolve(),
-      fail: reject
+  let nativeFailure: any = null
+  try {
+    await new Promise<void>((resolve, reject) => {
+      api.fn.call(api.target, {
+        signData: params.signData,
+        paySig: params.paySig,
+        signature: params.signature,
+        mode: params.mode,
+        success: () => resolve(),
+        fail: reject
+      })
     })
-  })
+  } catch (error) {
+    // A cashier error is not the cash result. Order checkouts still query the
+    // original recharge and finish it if WeChat has already collected money.
+    if (!params.checkout_order_no) throw error
+    nativeFailure = error
+  }
 
-  return waitForServerConfirmation(params.payment_no, options?.query || queryVirtualPayment)
+  return waitForServerConfirmation(params.payment_no, options?.query || queryVirtualPayment, Boolean(params.checkout_order_no), nativeFailure)
 }

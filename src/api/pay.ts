@@ -52,10 +52,12 @@ function isWechatLoginCodeUsed(error: any) {
   return code === '40163' || /(?:^|\D)40163(?:\D|$)|code\s*been\s*used/i.test(detail)
 }
 
-export async function finalizeCoinCheckout(rechargeNo: string) {
+export async function finalizeCoinCheckout(rechargeNo: string, canContinue: () => boolean = () => true) {
   let lastError: any = null
   for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (!canContinue()) throw { code: 'CHECKOUT_VIEW_CHANGED', detail: '支付页面状态已变化，请重新查看原订单' }
     const code = await requestWechatLoginCode()
+    if (!canContinue()) throw { code: 'CHECKOUT_VIEW_CHANGED', detail: '支付页面状态已变化，请重新查看原订单' }
     try {
       return await api.post<any>(`/pay/wechat/virtual/finalize/${rechargeNo}`, { code })
     } catch (error: any) {
@@ -76,10 +78,11 @@ export function createMiniProgramPayment(order_no: string, code?: string, openid
  * - 新 short_series_coin 订单充值：充值 credited 后立刻用 fresh wx.login code
  *   调 finalize，让后端 currency_pay 扣官方钻石并完成业务订单。
  */
-export async function queryVirtualPayment(payment_no: string) {
+export async function queryVirtualPayment(payment_no: string, canContinue: () => boolean = () => true) {
+  if (!canContinue()) throw { code: 'CHECKOUT_VIEW_CHANGED', detail: '支付页面状态已变化，请重新查看原订单' }
   const result = await api.post<any>(`/pay/wechat/virtual/query/${payment_no}`)
-  if (result?.checkout_order_no && result?.status === 'credited') {
-    return finalizeCoinCheckout(payment_no)
+  if (result?.checkout_order_no && result?.status === 'credited' && result?.can_finalize !== false && !result?.checkout_cancel_requested) {
+    return finalizeCoinCheckout(payment_no, canContinue)
   }
   return result
 }
@@ -93,10 +96,10 @@ export function queryVirtualPaymentByOrder(order_no: string) {
  * 重新打开待支付订单会先主动查微信充值单；若已 credited，则自动使用新的
  * wx.login code 完成 currency_pay，避免“钱已扣但业务订单仍待支付”。
  */
-export async function reconcileVirtualCheckoutByOrder(order_no: string) {
+export async function reconcileVirtualCheckoutByOrder(order_no: string, canContinue: () => boolean = () => true) {
   const result = await queryVirtualPaymentByOrder(order_no)
-  if (result?.found && result?.payment_no && result?.status === 'credited') {
-    return finalizeCoinCheckout(result.payment_no)
+  if (result?.found && result?.payment_no && result?.status === 'credited' && (result as any)?.can_finalize !== false && !(result as any)?.checkout_cancel_requested) {
+    return finalizeCoinCheckout(result.payment_no, canContinue)
   }
   return result
 }

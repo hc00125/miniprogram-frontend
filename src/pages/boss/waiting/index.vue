@@ -1,7 +1,7 @@
 <template>
-  <view :style="$appThemeStyle" class="waiting-page">
+  <view :style="$appThemeStyle" class="waiting-page" v-if="!staffRedirected">
     <button v-if="orderNo" size="mini" @tap="openOrderComplaint">投诉/售后 · 平台反馈</button>
-    <OrderSurchargeHost v-if="orderNo" :order-no="orderNo" />
+    <OrderSurchargeHost v-if="orderInfo && orderNo" :order-no="orderNo" />
     <view class="status-bar"><view class="status-pulse" :class="{ danger: replacementActive || matchingDecisionRequired }"></view><view class="status-copy"><text>{{ statusTitle }}</text><text>{{ statusSubtitle }}</text></view><text class="status-tag">{{ orderInfo?.status || '待接单' }}</text></view>
 
     <view class="hero-card">
@@ -16,7 +16,7 @@
       <text v-if="orderInfo.matching.visibility_status === 'no_eligible_players'" class="visibility-warning">订单确实已发布，但当前没有符合等级、资格和接单状态的在线陪玩，因此其他账号可能看不到。</text>
     </view>
 
-    <OrderReplacementCard :order-no="orderNo" :replacement="orderInfo?.replacement" @updated="checkOrder" />
+    <OrderReplacementCard v-if="orderInfo" :order-no="orderNo" :replacement="orderInfo?.replacement" @updated="checkOrder" />
 
     <view v-if="matchingReminderDue" class="card matching-card" :class="{ 'matching-card--overdue': matchingDecisionRequired }">
       <view class="card-head"><view><text class="card-title">{{ matchingDecisionRequired ? '本轮匹配已超过30分钟' : '当前匹配时间较长' }}</text><text class="card-sub">{{ matchingDecisionRequired ? '订单仍保留在公开大厅，请决定继续等待或取消订单' : '系统仍在匹配，已接陪玩等待满15分钟后可无责退出' }}</text></view><text class="matching-chip">{{ readyCount }}/{{ requiredCount }}人</text></view>
@@ -54,7 +54,9 @@
 <script setup lang="ts">
 function openOrderComplaint() { uni.navigateTo({ url: `/pages/client/complaints/create?order_no=${encodeURIComponent(orderNo.value)}` }) }
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
+import { getStorage, SESSION_CHANGED_EVENT } from '@/utils/storage'
+import { SESSION_EXPIRED_EVENT } from '@/utils/sessionExpiry'
 import OrderReplacementCard from '@/components/OrderReplacementCard.vue'
 import OrderSurchargeHost from '@/components/orders/OrderSurchargeHost.vue'
 import { cancelOrder, getOrder, getOrderDesignations, releaseOrderDesignation, type OrderDesignationItem } from '@/api/boss'
@@ -66,6 +68,7 @@ import { confirm, getErrorMessage, success, toast } from '@/utils/feedback'
 
 const orderNo = ref('')
 const orderInfo = ref<any>(null)
+const staffRedirected = ref(false)
 const designations = ref<Array<OrderDesignationItem & { releasing?: boolean }>>([])
 const waitTime = ref('')
 const now = ref(Date.now())
@@ -74,6 +77,7 @@ const matchingWorking = ref(false)
 let timer: ReturnType<typeof setInterval> | null = null
 let waitTimer: ReturnType<typeof setInterval> | null = null
 let prevPlayerCount = 0
+let readGeneration = 0, pageVisible = true, mounted = false
 
 const players = computed(() => orderInfo.value?.players || [])
 const overduePlayers = computed(() => players.value.filter((item: any) => ['overdue', 'late_confirmed'].includes(item.room_join_status)))
@@ -108,16 +112,46 @@ const statusSubtitle = computed(() => replacementActive.value ? replacementHeroS
 function countdownText(value: string) { const diff = Math.max(0, Math.floor((new Date(value).getTime() - now.value) / 1000)); if (!diff) return isTargetedOrder.value ? '邀请即将超时并进入退款流程' : '邀请即将超时并转公开'; return `${Math.floor(diff / 60)}分${diff % 60}秒后超时` }
 function playerRoomText(player: any) { const status = player.room_join_status || 'pending'; if (status === 'confirmed') return '已进入房间'; if (status === 'late_confirmed') return '超时后已进入'; if (status === 'overdue') return '进入房间已超时'; if (status === 'waived') return '管理员已免除'; const deadline = player.room_join_deadline; if (!deadline) return '等待进入房间'; const seconds = Math.max(0, Math.floor((new Date(deadline).getTime() - now.value) / 1000)); return seconds ? `入房 ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}` : '进入房间已超时' }
 function updateWaitTime() { now.value = Date.now(); if (!orderInfo.value?.created_at) { waitTime.value = ''; return }; const diff = Math.max(0, Math.floor((now.value - new Date(orderInfo.value.created_at).getTime()) / 1000)); waitTime.value = `${Math.floor(diff / 60)}:${String(diff % 60).padStart(2, '0')}`; if (orderInfo.value?.matching?.deadline_at) orderInfo.value.matching.remaining_seconds = Math.max(0, Math.floor((new Date(orderInfo.value.matching.deadline_at).getTime() - now.value) / 1000)) }
-async function checkOrder() { if (!orderNo.value) return false; try { const [res, designationResult] = await Promise.all([getOrder(orderNo.value), getOrderDesignations(orderNo.value)]); const count = res.players?.length || 0; if (count > prevPlayerCount && prevPlayerCount > 0) toast('有陪玩接单了'); prevPlayerCount = count; orderInfo.value = res; designations.value = (designationResult.results || []).map(item => ({ ...item, releasing: false })); updateWaitTime(); if (res.status === '待支付') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: orderNo.value }) } else if ((res.status === '待开打' || res.status === '进行中') && !res.replacement?.active) { stopTimers(); replace('/pages/boss/in-progress/index', { orderNo: orderNo.value }) } else if (res.status === '进行中' && res.replacement?.active) { stopTimers(); replace('/pages/boss/in-progress/index', { orderNo: orderNo.value }) } else if (res.status === '已完成') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: orderNo.value }) } else if (res.status === '已取消') { stopTimers(); toast(res.fulfillment_mode === 'targeted' ? '指定订单已取消，退款将按原支付方式处理' : '订单已取消'); goMain('home') } return true } catch (error) { toast(getErrorMessage(error, '订单刷新失败')); return false } }
+async function checkOrder() {
+  const token = getStorage<string>('token'), no = orderNo.value
+  if (!token || !no || !pageVisible || staffRedirected.value) return false
+  const generation = ++readGeneration
+  const current = () => pageVisible && generation === readGeneration && getStorage<string>('token') === token && orderNo.value === no && !staffRedirected.value
+  try {
+    const res = await getOrder(no)
+    if (!current()) return false
+    if (res.source === 'staff' || res.payment_method === 'staff_offline') { staffRedirected.value = true; orderInfo.value = null; stopTimers(); replace('/pages/client/history-order/index', { orderNo: no }); return false }
+    const designationResult = await getOrderDesignations(no)
+    if (!current()) return false
+    const count = res.players?.length || 0
+    if (count > prevPlayerCount && prevPlayerCount > 0) toast('有陪玩接单了')
+    prevPlayerCount = count; orderInfo.value = res
+    designations.value = (designationResult.results || []).map(item => ({ ...item, releasing: false })); updateWaitTime()
+    if (res.checkout_payment?.cancel_requested || res.checkout_payment?.status === 'confirming') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: no }) }
+    else if (res.status === '待支付') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: no }) }
+    else if ((res.status === '待开打' && !res.replacement?.active) || res.status === '进行中') { stopTimers(); replace('/pages/boss/in-progress/index', { orderNo: no }) }
+    else if (res.status === '已完成') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: no }) }
+    else if (res.status === '已取消') { stopTimers(); toast(res.fulfillment_mode === 'targeted' ? '指定订单已取消，退款将按原支付方式处理' : '订单已取消'); goMain('home') }
+    return true
+  } catch (error) { if (current()) toast(getErrorMessage(error, '订单刷新失败')); return false }
+}
 async function handleManualRefresh() { if (refreshing.value) return; refreshing.value = true; try { if (await checkOrder()) success('刷新成功') } finally { refreshing.value = false } }
-async function handleContinueMatching() { if (matchingWorking.value) return; matchingWorking.value = true; try { const result = await continueOrderMatching(orderNo.value); success(result.message); await checkOrder() } catch (error) { toast(getErrorMessage(error, '继续等待失败')) } finally { matchingWorking.value = false } }
-async function releaseDesignation(item: OrderDesignationItem & { releasing?: boolean }) { if (!(await confirm(`取消指定 ${item.player_name} 吗？该名额会立即转为公开抢单。`, '取消指定'))) return; item.releasing = true; try { await releaseOrderDesignation(orderNo.value, item.id); success('已取消指定，名额转为公开抢单'); await checkOrder() } catch (error) { toast(getErrorMessage(error, '取消指定失败')) } finally { item.releasing = false } }
-function goPayment() { replace('/pages/boss/payment/index', { orderNo: orderNo.value }) }
-async function handleCancel() { const joinedText = readyCount.value ? `当前已有${readyCount.value}位陪玩接单，取消后将全部释放。` : ''; const refundText = orderInfo.value?.paid ? '该订单已付款，取消后款项将原路退回到钱包。' : ''; if (!(await confirm(`确定要取消这个订单吗？${joinedText}${refundText}`, '取消订单'))) return; try { await cancelOrder(orderNo.value); success('订单已取消'); stopTimers(); goMain('home') } catch (error) { toast(getErrorMessage(error, '取消失败')) } }
+async function handleContinueMatching() { if (!canUseOnlineActions() || matchingWorking.value) return; matchingWorking.value = true; try { const result = await continueOrderMatching(orderNo.value); success(result.message); await checkOrder() } catch (error) { toast(getErrorMessage(error, '继续等待失败')) } finally { matchingWorking.value = false } }
+async function releaseDesignation(item: OrderDesignationItem & { releasing?: boolean }) { if (!canUseOnlineActions()) return; const token = getStorage<string>('token'); if (!(await confirm(`取消指定 ${item.player_name} 吗？该名额会立即转为公开抢单。`, '取消指定'))) return; if (!canUseOnlineActions() || getStorage<string>('token') !== token) return; item.releasing = true; try { await releaseOrderDesignation(orderNo.value, item.id); success('已取消指定，名额转为公开抢单'); await checkOrder() } catch (error) { toast(getErrorMessage(error, '取消指定失败')) } finally { item.releasing = false } }
+function canUseOnlineActions() { return Boolean(pageVisible && !staffRedirected.value && orderInfo.value && getStorage<string>('token')) }
+function goPayment() { if (!canUseOnlineActions()) return; replace('/pages/boss/payment/index', { orderNo: orderNo.value }) }
+async function handleCancel() { if (!canUseOnlineActions()) return; const token = getStorage<string>('token'); const joinedText = readyCount.value ? `当前已有${readyCount.value}位陪玩接单，取消后将全部释放。` : ''; const refundText = orderInfo.value?.paid ? '该订单已付款，取消后款项将原路退回到钱包。' : ''; if (!(await confirm(`确定要取消这个订单吗？${joinedText}${refundText}`, '取消订单'))) return; if (!canUseOnlineActions() || getStorage<string>('token') !== token) return; try { const result: any = await cancelOrder(orderNo.value); if (!canUseOnlineActions() || getStorage<string>('token') !== token) return; if (result?.checkout_payment?.status === 'cancel_pending') { toast(result.message || '取消申请已记录，款项正在核实'); stopTimers(); replace('/pages/boss/payment/index', { orderNo: orderNo.value }); return }; success(result?.message || '订单已取消'); stopTimers(); goMain('home') } catch (error) { toast(getErrorMessage(error, '取消失败')) } }
 function stopTimers() { if (timer) clearInterval(timer); if (waitTimer) clearInterval(waitTimer); timer = null; waitTimer = null }
 onLoad(query => { orderNo.value = String(query?.orderNo || '') })
-onMounted(() => { checkOrder(); timer = setInterval(checkOrder, 5000); waitTimer = setInterval(updateWaitTime, 1000) })
-onUnmounted(stopTimers)
+function invalidateOrderView() { readGeneration++; orderInfo.value = null; designations.value = []; stopTimers() }
+function sessionChanged() { pageVisible = false; invalidateOrderView() }
+function startPolling() { if (!pageVisible || staffRedirected.value) return; stopTimers(); void checkOrder(); timer = setInterval(checkOrder, 5000); waitTimer = setInterval(updateWaitTime, 1000) }
+uni.$on(SESSION_CHANGED_EVENT, sessionChanged); uni.$on(SESSION_EXPIRED_EVENT, sessionChanged)
+onMounted(() => { mounted = true; startPolling() })
+onShow(() => { if (!pageVisible) { pageVisible = true; if (mounted) startPolling() } })
+onHide(() => { pageVisible = false; invalidateOrderView() })
+function dispose() { pageVisible = false; invalidateOrderView(); uni.$off(SESSION_CHANGED_EVENT, sessionChanged); uni.$off(SESSION_EXPIRED_EVENT, sessionChanged) }
+onUnload(dispose); onUnmounted(dispose)
 const goMain = (tab = 'home') => relaunch('/pages/boss/home/index', { tab })
 </script>
 

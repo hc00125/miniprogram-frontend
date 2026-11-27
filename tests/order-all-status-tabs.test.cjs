@@ -31,6 +31,7 @@ function page() {
     '@dcloudio/uni-app': { onShow: callback => { onShow = callback } },
     '@/components/MainBottomTabs.vue': {},
     '@/api/boss': { getMyBossOrders: async () => { if (failure) throw new Error('offline'); return response } },
+    '@/utils/staffCustomOrder': evaluate(fs.readFileSync(path.join(root, 'src/utils/staffCustomOrder.ts'), 'utf8')),
     '@/utils/diamonds': evaluate(fs.readFileSync(path.join(root, 'src/utils/diamonds.ts'), 'utf8')),
     '@/utils/format': { formatDateTime: value => value },
     '@/utils/feedback': { success() {}, toast() {}, getErrorMessage: String },
@@ -38,7 +39,7 @@ function page() {
     '@/utils/storage': { getStorage: () => token },
     '@/utils/shopCart': { getShopCartCount: async () => 0 }
   }
-  const names = 'activeTab, cartCount, isLoggedIn, orders, loaded, refreshing, payCount, readyCount, runningCount, cartSummaryText, tabs, filteredOrders, orderCover, coverStatusKey, actionText, stageHint, orderDisplayDiamonds, renewalPaidDiamonds, diamond, formatOrderTime, openOrder, openCart, handleManualRefresh, refreshCenter, handleMainTabSelect, goMain, go'
+  const names = 'activeTab, cartCount, isLoggedIn, orders, loaded, refreshing, payCount, readyCount, runningCount, cartSummaryText, tabs, filteredOrders, orderCover, coverStatusKey, actionText, stageHint, orderDisplayDiamonds, renewalPaidDiamonds, diamond, formatOrderTime, openOrder, openCart, handleManualRefresh, refreshCenter, handleMainTabSelect, goMain, go, serviceName, serviceContent, offlineReceiptText, purchasedQuantity, yuan'
   const state = evaluate(descriptor.scriptSetup.content + '\nmodule.exports = { ' + names + ' }', imports)
   return { state, calls, setResponse: value => { response = value }, setFailure: value => { failure = value }, setToken: value => { token = value }, show: () => onShow() }
 }
@@ -181,4 +182,20 @@ test('tabs include all six backend main statuses exactly once plus one All, and 
   p.activeTab.value = '已取消'
   assert.equal(p.filteredOrders.value.length, 6)
   assert.ok(p.filteredOrders.value.every(order => order.status === '已取消'))
+})
+
+test('checkout confirmation and cancelled cash remain visible without changing order categories or amounts', () => {
+  const { state: p, calls } = page()
+  p.isLoggedIn.value = true
+  const row = { status: '待接单', order_no: 'cash-checkout', total_amount_diamonds: 300,
+    checkout_payment: { status: 'confirming', detail: '支付确认中' } }
+  p.orders.value = [row]
+  assert.equal(text(elements(p, 'cover-status')[0]), '支付确认中')
+  assert.equal(p.tabs.value.find(t => t.key === '待接单').count, 1)
+  assert.equal(text(elements(p, 'amount-value')[0]), '300')
+  elements(p, 'order-card')[0].props.onTap()
+  assert.equal(calls.at(-1)[0], '/pages/boss/payment/index')
+  p.orders.value = [{ ...row, status: '已取消', checkout_payment: { status: 'cancelled_paid', cancel_requested: true, detail: '订单已取消，已收款待客服处理' } }]
+  assert.match(text(elements(p, 'order-card')[0]), /已收款待客服处理/)
+  assert.equal(text(elements(p, 'cover-status')[0]), '已取消')
 })

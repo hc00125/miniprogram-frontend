@@ -11,6 +11,8 @@ const postcss = require('postcss');
 const root = path.resolve(__dirname, '..');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
 const digest = s => crypto.createHash('sha256').update(s).digest('hex');
+// Staff-custom adaptation refreshes only the five owned consumer entries.
+// All other pages, CSS, actions and baseline protections remain frozen.
 const frozen = {
   "src/pages/boss/home/index.vue": {
     "script": "c606bfe5be793560e338032613e8bac165f98b9b7ff322e1f12121a0af365b5c",
@@ -69,9 +71,9 @@ const frozen = {
     }
   },
   "src/pages/client/history-order/index.vue": {
-    "script": "44397c4c602d8051f53f264897a3300972d0a6ed3d3c7c49b5c74fbf794c3cad",
+    "script": "b4d57aa90c9cbd9d5cb7401b8fa919f0069a45b8c2ce9183d94ebcc1ca9f3bf7",
     "semantics": {
-      "bindings": "65e4cc2c7fbbdd1137feb5661c70b0ed71ade64113076c5278e99b3ee4d9c049",
+      "bindings": "1844b6cdce21bfad00306747aae1b7e7963c0bc78988db9f462404c744eadf01",
       "controls": "d167c6bbce3f4614ab11377da2da73442744634561b81a62a7100233607442b7"
     }
   },
@@ -132,9 +134,9 @@ const frozen = {
     }
   },
   "src/pages/boss/query/index.vue": {
-    "script": "93c3b1cbf892d46943c3a0b2d21b5c5d7bc1b6aae9bc656b873be2e06ec9a7b4",
+    "script": "856df2cd7f658edd28742a6e4505305de58f326365b02f3522e0c5ad1e3a1d41",
     "semantics": {
-      "bindings": "6b1dda45d0704416eb4a153c6a4b0556a53f85b49c95e1f791469ac37bd61bbf",
+      "bindings": "6040d20d568027201eebf76ce688259f4095952c19260a36ebdfe9e71f36ce39",
       "controls": "e3bec31e4ecc08db7a620b3732cfe189a726aa59ec1112166f019b69711c08ab"
     }
   },
@@ -146,10 +148,10 @@ const frozen = {
     }
   },
   "src/pages/player/list/index.vue": {
-    "script": "13cad7276277d14c434b26278e9295be81ae7a17cbe1052c3e4de021bcb0d685",
+    "script": "8cdc96c47d740074ce685e46b2a794d14392e4d31c61d0e70ce9a60caa3faffc",
     "semantics": {
-      "bindings": "069c1baa6a1a06a948fb9e93e1eaf593f8779e43274323853162548f7c56198b",
-      "controls": "94587f14571ff15bebdb4bd16ba1adb9d0f21a0c1754b65489c58f4ee3872a06"
+      "bindings": "71a207ff3e6dbf2631e3f2790bae362b79325af5f185a421a458638497ba7e25",
+      "controls": "f81b32c9a1a7499cc63da8b46b508bd47e82f0bbc11833a688d5cf52b2964ace"
     }
   },
   "src/pages/player/detail/index.vue": {
@@ -174,10 +176,10 @@ const frozen = {
     }
   },
   "src/pages/boss/waiting/index.vue": {
-    "script": "17e63e92faba941f2e8ae42fc916795f4683a8abd1505553815424f1748c5f68",
+    "script": "17eb7c6ae672314e8c2cc749cb027ec5104c1706948680e419b9c43cb43cbb9e",
     "semantics": {
-      "bindings": "45ddca34a16dc7d50e11c89a540eb9396de08bad23582ede670bde236d86863b",
-      "controls": "3d2c8814ca23b2a1081bbb9834b8c38a6199034b4659070c08eb0a9d169c543f"
+      "bindings": "199c99f58944a54d38b32246dde648207a26c676c595fead39139a42726c7963",
+      "controls": "071aee0c9c746a27b998b49397e7fca67a28e177315e8d733efbb778f89624e2"
     }
   },
   "src/pages/boss/surcharge-payment/index.vue": {
@@ -286,16 +288,16 @@ const frozen = {
     }
   },
   "src/pages/player/grab/index.vue": {
-    "script": "d8e6c2529682fd5d08cc03bf18cbe839f26d87ed62942268640a3ee9f9f5ef35",
+    "script": "dee297a723758376315ae524fa8fd6fd399391356bbd42c24ff12c6731f03201",
     "semantics": {
-      "bindings": "7bd5e378a6b430d7c368f6560d22659c64963dbb181fa4b7c3b83fd28a11c7a3",
-      "controls": "77edd6c054515c48e8a313f30c0fd4d5e5d76c47c93f19a27c2fa800923f2850"
+      "bindings": "3787c37bf3e453a1400326cc20a6d8038e1d5303307ba89053232bc297855777",
+      "controls": "0bfe40d9706624a111b0aa71d3d74e8ec8c5805f48b15709a75857b413eddcfd"
     }
   },
   "src/pages/player/my-orders/index.vue": {
-    "script": "71a6a9043796b7c0cc51a05af2e3d8434757acb4b44c92d6ff495923ccbeeed6",
+    "script": "a4df14dbfb8546be2e47f5e1315c2f541bde78233e22c8487127c27e4393577b",
     "semantics": {
-      "bindings": "0a8fb3a1e6045b49ac7414a4e090d3c8010512558ecac5915c3f800cc4393e8c",
+      "bindings": "28beab2d244cc5e7f30c5c1da9cb64c4fd7dbcd35d517553c21460bbe9fece8b",
       "controls": "bcac0390fa5cf3d8eb4f41673c1bf623636876f33e934be3695b4fd017d3de0d"
     }
   },
@@ -611,7 +613,7 @@ test('player order list no longer nests order cards inside another card', async 
     } else for (const child of n.children || []) inspect(child, ancestors);
   }
   inspect(baseParse(descriptor(p).template.content));
-  const html = await render(fragment(p, 'order-list'), { orders: [{ order_no:'SYNTHETIC-1', status:'待支付', boss_name:'测试', package_name:'测试服务', game_id:'', total_amount:'10', created_at:'' }], go() {}, statusClass:()=>'', orderDiamonds:()=>100, formatOrderTime:()=>'' });
+  const html = await render(fragment(p, 'order-list'), { ...require('./commerce-sfc-harness.cjs').harness().load('src/utils/staffCustomOrder.ts'), orders: [{ order_no:'SYNTHETIC-1', status:'待支付', boss_name:'测试', package_name:'测试服务', game_id:'', total_amount:'10', created_at:'' }], go() {}, statusClass:()=>'', orderDiamonds:()=>100, formatOrderTime:()=>'' });
   assert.match(html, /等待老板付款/); assert.match(html, /SYNTHETIC-1/); assert.match(html, /💎100/);
   assert.equal(rule(p, '.order-card').background, 'var(--ui-surface, #fff)');
 });

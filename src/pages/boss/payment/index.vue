@@ -1,7 +1,7 @@
 <template>
-  <view :style="$appThemeStyle" class="payment-page">
+  <view :style="$appThemeStyle" class="payment-page" v-if="!staffRedirected">
     <button v-if="orderNo" size="mini" @tap="openOrderComplaint">投诉/售后 · 平台反馈</button>
-    <OrderSurchargeHost v-if="orderNo" :order-no="orderNo" />
+    <OrderSurchargeHost v-if="orderInfo && orderNo" :order-no="orderNo" />
     <view class="status-card" :class="{ paid: isPaid }">
       <view class="status-dot"></view>
       <view class="status-main">
@@ -106,40 +106,46 @@
       </scroll-view>
     </view>
 
-    <view v-if="serverConfirming && !paymentConfirming" class="card virtual-pay-card">
+    <view v-if="serverConfirming && !paymentConfirming && !checkoutCancelRequested" class="card virtual-pay-card">
       <view class="virtual-head">
         <view class="wechat-icon functional-icon"><image class="payment-pictogram" :src="uiIcons.verification" mode="aspectFit" /></view>
         <view>
-          <text>支付时间已结束</text>
+          <text>支付确认中</text>
           <text>系统正在向微信确认最终支付结果</text>
         </view>
       </view>
       <view class="virtual-notice">
         <text></text>
-        <text>核验期间不能再次发起支付，也不会立即释放陪玩阵容。若微信确认未付款，订单将自动取消。</text>
+        <text>正在核实微信收款并完成本单支付，请勿重复付款。</text>
       </view>
       <button class="pay-button" :disabled="confirmationRefreshing" @tap="refreshPaymentStatus(false)">
         {{ confirmationRefreshing ? '正在核验微信支付...' : '刷新核验结果' }}
       </button>
-      <text class="pay-help">请勿重复付款。核验通常会在几十秒内完成。</text>
+      <button v-if="canCancelOrder" class="cancel-renewal-button" :disabled="cancelling" @tap="isRenewal ? cancelRenewalOrder() : cancelMainOrder()">{{ cancelling ? '正在提交取消...' : (isRenewal ? '取消本次续单' : '取消订单') }}</button>
     </view>
 
-    <view v-if="paymentConfirming" class="card virtual-pay-card">
+    <view v-if="paymentConfirming && !checkoutCancelRequested" class="card virtual-pay-card">
       <view class="virtual-head">
         <view class="wechat-icon">{{ pendingPaymentKind === 'balance' ? '…' : '✓' }}</view>
         <view>
-          <text>{{ pendingPaymentKind === 'balance' ? '钻石支付结果正在确认' : '微信付款已完成' }}</text>
+          <text>{{ pendingPaymentKind === 'balance' ? '钻石支付结果正在确认' : '支付确认中' }}</text>
           <text>订单状态正在同步，请勿重复支付</text>
         </view>
       </view>
       <view class="virtual-notice">
         <text></text>
-        <text>{{ pendingPaymentKind === 'balance' ? '暂未确认最终扣款结果，请勿再次支付。请刷新订单状态；若长时间未确认，请联系客服核验。' : '微信收银台已经返回成功。本次购买的等额钻石将直接用于当前订单，不会重复计入可用钻石余额。' }}</text>
+        <text>{{ pendingPaymentKind === 'balance' ? '暂未确认最终扣款结果，请勿再次支付。请刷新订单状态；若长时间未确认，请联系客服核验。' : '正在核实微信收款并完成本单支付，请勿重复付款。' }}</text>
       </view>
       <button class="pay-button" :disabled="confirmationRefreshing" @tap="refreshPaymentStatus(false)">
         {{ confirmationRefreshing ? '正在同步订单状态...' : '刷新订单状态' }}
       </button>
       <text class="pay-help">可以停留在本页等待，也可以稍后重新进入订单查看；请不要重复付款。</text>
+      <button v-if="canCancelOrder" class="cancel-renewal-button" :disabled="cancelling" @tap="isRenewal ? cancelRenewalOrder() : cancelMainOrder()">{{ cancelling ? '正在提交取消...' : (isRenewal ? '取消本次续单' : '取消订单') }}</button>
+    </view>
+
+    <view v-if="checkoutCancelRequested" class="card virtual-pay-card">
+      <view class="virtual-head"><view><text>{{ checkoutState?.detail || '取消申请已记录，款项正在核实' }}</text></view></view>
+      <button v-if="serverConfirming" class="pay-button" :disabled="confirmationRefreshing" @tap="refreshPaymentStatus(false)">{{ confirmationRefreshing ? '正在核实款项...' : '刷新处理状态' }}</button>
     </view>
 
     <view v-if="timeoutCancelled" class="card completed-card">
@@ -205,10 +211,10 @@
       <button class="pay-button" :disabled="paying || cancelling || !canStartPayment" @tap="handlePay">
         {{ payButtonText }}
       </button>
-      <button v-if="isRenewal" class="cancel-renewal-button" :disabled="paying || cancelling" @tap="cancelRenewalOrder">
+      <button v-if="isRenewal" class="cancel-renewal-button" :disabled="cancelling" @tap="cancelRenewalOrder">
         {{ cancelling ? '正在取消续单...' : '取消本次续单' }}
       </button>
-      <button v-else class="cancel-renewal-button" :disabled="paying || cancelling" @tap="cancelMainOrder">
+      <button v-else class="cancel-renewal-button" :disabled="cancelling" @tap="cancelMainOrder">
         {{ cancelling ? '正在取消订单...' : '取消订单' }}
       </button>
 
@@ -254,10 +260,12 @@ import OrderSurchargeHost from '@/components/orders/OrderSurchargeHost.vue'
 import { uiIcons } from '@/utils/uiIcons'
 function openOrderComplaint() { uni.navigateTo({ url: `/pages/client/complaints/create?order_no=${encodeURIComponent(orderNo.value)}` }) }
 import { computed, ref } from 'vue'
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
+import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
+import { getStorage, SESSION_CHANGED_EVENT } from '@/utils/storage'
+import { SESSION_EXPIRED_EVENT } from '@/utils/sessionExpiry'
 import { cancelOrder, getOrder, getOrderRatings, ratePlayer, type OrderRatingRecord } from '@/api/boss'
 import { isIOSDevice, getClientPlatform } from '@/utils/purchaseAvailability'
-import { closeVirtualPayment, createMiniProgramPayment } from '@/api/pay'
+import { createMiniProgramPayment, reconcileVirtualCheckoutByOrder, queryVirtualPayment } from '@/api/pay'
 import { getWalletOverview, payOrderWithBalance } from '@/api/wallet'
 import { diamondsFrom, formatDiamonds } from '@/utils/diamonds'
 import { confirm, getErrorMessage, success, toast } from '@/utils/feedback'
@@ -281,6 +289,7 @@ type PendingPaymentState = {
 const PENDING_PAYMENT_STORAGE_KEY = 'virtual_payment_confirmation_pending'
 const orderNo = ref('')
 const orderInfo = ref<any>(null)
+const staffRedirected = ref(false)
 const loading = ref(true)
 const loadError = ref('')
 const paying = ref(false)
@@ -307,6 +316,7 @@ const paymentRemainingAtSync = ref(0)
 const confirmationRemainingAtSync = ref(0)
 let confirmationTimer: ReturnType<typeof setTimeout> | null = null
 let clockTimer: ReturnType<typeof setInterval> | null = null
+let readGeneration = 0, pageVisible = true, visibilityGeneration = 0, paymentSessionGeneration = 0
 
 const isPaid = computed(() => Boolean(orderInfo.value?.paid))
 const isRenewal = computed(() => orderInfo.value?.order_type === 'renewal')
@@ -316,11 +326,14 @@ const timeoutCancelled = computed(() => Boolean(
   && /10分钟|自动取消|未完成支付/.test(String(orderInfo.value?.cancel_reason || ''))
 ))
 const paymentPhase = computed(() => String(orderInfo.value?.payment_phase || 'inactive'))
+const checkoutState = computed(() => orderInfo.value?.checkout_payment || null)
+const checkoutCancelRequested = computed(() => Boolean(checkoutState.value?.cancel_requested))
 const serverConfirming = computed(() => Boolean(
-  orderInfo.value?.status === '待支付'
-  && !isPaid.value
-  && paymentPhase.value === 'confirming'
+  !isPaid.value && ((orderInfo.value?.status === '待支付' && paymentPhase.value === 'confirming')
+    || ['confirming', 'cancel_pending', 'cancelled_checking'].includes(checkoutState.value?.status))
 ))
+const canCancelOrder = computed(() => !isPaid.value && ['待接单', '待支付'].includes(orderInfo.value?.status)
+  && !(paymentConfirming.value && pendingPaymentKind.value === 'balance'))
 const elapsedSinceSync = computed(() => Math.max(0, Math.floor((clockNow.value - paymentClockSyncedAt.value) / 1000)))
 const paymentRemainingSeconds = computed(() => Math.max(0, paymentRemainingAtSync.value - elapsedSinceSync.value))
 const confirmationRemainingSeconds = computed(() => Math.max(0, confirmationRemainingAtSync.value - elapsedSinceSync.value))
@@ -328,6 +341,7 @@ const canStartPayment = computed(() => Boolean(
   orderInfo.value?.status === '待支付'
   && !isPaid.value
   && !paymentConfirming.value
+  && !serverConfirming.value
   && paymentPhase.value === 'open'
   && paymentRemainingSeconds.value > 0
   && orderInfo.value?.can_start_payment !== false
@@ -573,7 +587,7 @@ function clearPendingPaymentState() {
 
 function scheduleConfirmationRefresh() {
   clearConfirmationTimer()
-  if (!shouldPollPaymentStatus.value) return
+  if (!pageVisible || !shouldPollPaymentStatus.value) return
   confirmationTimer = setTimeout(() => { void refreshPaymentStatus(true) }, 2500)
 }
 
@@ -601,11 +615,25 @@ function restorePendingPaymentState() {
 }
 
 async function fetchOrder() {
-  if (!orderNo.value) return false
+  const token = getStorage<string>('token'), no = orderNo.value
+  if (!token || !no || !pageVisible || staffRedirected.value) return false
+  const generation = ++readGeneration
+  const current = () => pageVisible && generation === readGeneration && getStorage<string>('token') === token && orderNo.value === no && !staffRedirected.value
   loading.value = true
   loadError.value = ''
   try {
-    orderInfo.value = await getOrder(orderNo.value)
+    const result = await getOrder(no)
+    if (!current()) return false
+    if (result.source === 'staff' || result.payment_method === 'staff_offline') {
+      staffRedirected.value = true
+      orderInfo.value = null
+      clearConfirmationTimer()
+      stopClock()
+      replace('/pages/client/history-order/index', { orderNo: no })
+      return false
+    }
+    orderInfo.value = result
+    restorePendingPaymentState()
     if (!orderInfo.value?.paid && orderInfo.value?.status === '待支付' && orderInfo.value?.checkout?.contract_version === 'surcharge-v2' && Number(orderInfo.value.checkout.surcharge?.amount_diamonds) > 0) {
       replace('/pages/boss/surcharge-payment/index', { key: orderInfo.value.checkout.idempotency_key })
       return false
@@ -619,19 +647,25 @@ async function fetchOrder() {
     }
     if (shouldPollPaymentStatus.value) scheduleConfirmationRefresh()
     await fetchRatingStatus()
-    return true
+    return current()
   } catch (error) {
-    loadError.value = getErrorMessage(error, '订单加载失败')
+    if (current()) loadError.value = getErrorMessage(error, '订单加载失败')
     return false
   } finally {
-    loading.value = false
+    if (current()) loading.value = false
   }
 }
 
 async function refreshPaymentStatus(silent = false) {
-  if (!orderNo.value || confirmationRefreshing.value) return
+  if (!pageVisible || !orderNo.value || confirmationRefreshing.value || cancelling.value) return
+  const no = orderNo.value, token = getStorage<string>('token'), generation = visibilityGeneration
+  const current = () => pageVisible && generation === visibilityGeneration && getStorage<string>('token') === token && orderNo.value === no && !cancelling.value
   confirmationRefreshing.value = true
   try {
+    if (pendingPaymentKind.value === 'wechat' && shouldPollPaymentStatus.value) {
+      await reconcileVirtualCheckoutByOrder(no, current)
+      if (!current()) return
+    }
     const loaded = await fetchOrder()
     if (isPaid.value) {
       if (!silent) success(isRenewal.value ? '续单支付状态已确认' : '支付状态已确认')
@@ -644,10 +678,17 @@ async function refreshPaymentStatus(silent = false) {
     if (!silent) {
       toast(loaded ? '微信支付结果仍在核验中，请勿重复付款' : '订单状态暂时获取失败，系统会继续确认')
     }
+  } catch (error) {
+    if (current() && !silent) toast(getErrorMessage(error, '支付结果仍在确认，请勿重复付款'))
   } finally {
     confirmationRefreshing.value = false
-    if (shouldPollPaymentStatus.value) scheduleConfirmationRefresh()
+    if (current() && shouldPollPaymentStatus.value) scheduleConfirmationRefresh()
   }
+}
+
+function paymentContext() {
+  const no = orderNo.value, token = getStorage<string>('token'), generation = paymentSessionGeneration
+  return { no, current: () => no === orderNo.value && token === getStorage<string>('token') && generation === paymentSessionGeneration }
 }
 
 async function payByWechat() {
@@ -663,23 +704,30 @@ async function payByWechat() {
   }
   payError.value = null
   paying.value = true
+  const context = paymentContext()
   let currentPaymentNo = ''
   try {
     const loginResult: any = await new Promise((resolve, reject) => {
       uni.login({ provider: 'weixin', success: resolve, fail: reject })
     })
+    if (!context.current()) return
     if (!loginResult?.code) throw new Error('微信登录态获取失败，请重新进入小程序')
-    const payParams = await createMiniProgramPayment(orderNo.value, loginResult.code)
+    const payParams = await createMiniProgramPayment(context.no, loginResult.code)
+    if (!context.current()) return
     currentPaymentNo = payParams.payment_no || ''
-    await requestWechatVirtualPayment(payParams)
+    enterConfirmationPending(currentPaymentNo)
+    await requestWechatVirtualPayment(payParams, { query: no => queryVirtualPayment(no, context.current) })
+    if (!context.current()) return
     await fetchOrder()
+    if (!context.current()) return
     if (!isPaid.value) {
       enterConfirmationPending(payParams.payment_no)
-      toast('微信付款已完成，订单正在确认，请勿重复支付')
+      toast('支付结果正在确认，请勿重复支付')
       return
     }
     success(isRenewal.value ? '续单支付完成，时长已合并' : '支付完成，等待陪玩开打')
   } catch (error: any) {
+    if (!context.current()) return
     const errCode = Number(error?.errCode)
     if (isVirtualPaymentConfirmationPending(error)) {
       enterConfirmationPending(String(error?.paymentNo || ''))
@@ -687,22 +735,23 @@ async function payByWechat() {
       if (isPaid.value) {
         success(isRenewal.value ? '续单支付完成，时长已合并' : '支付完成，等待陪玩开打')
       } else {
-        toast('微信付款已完成，订单正在确认，请勿重复支付')
+        toast('支付结果正在确认，请勿重复支付')
       }
+    } else if (error?.checkoutCancelled) {
+      clearPendingPaymentState()
+      await fetchOrder()
+      toast(getErrorMessage(error, '取消申请已记录，款项正在核实'))
     } else if (errCode === -2 || /cancel/i.test(String(error?.errMsg || ''))) {
-      if (currentPaymentNo) {
-        closeVirtualPayment(currentPaymentNo).catch((closeError) => {
-          console.warn('[payment] 取消支付后关闭虚拟支付单失败', currentPaymentNo, closeError)
-        })
-      }
+      clearPendingPaymentState()
       toast('已取消支付')
     } else {
+      clearPendingPaymentState()
       payError.value = classifyPayError(error)
       if (/支付窗口|核验微信/.test(payError.value.detail)) await fetchOrder()
       toast(payError.value.title)
     }
   } finally {
-    paying.value = false
+    if (context.current()) paying.value = false
   }
 }
 
@@ -793,16 +842,23 @@ function handlePay() {
 }
 
 async function cancelMainOrder() {
-  if (isRenewal.value || isPaid.value || !showPayPanel.value || cancelling.value) return
+  if (isRenewal.value || !canCancelOrder.value || cancelling.value) return
+  const context = paymentContext()
   const acceptedCount = Number(orderInfo.value?.players?.length || 0)
   const acceptedText = acceptedCount ? `当前已有${acceptedCount}位陪玩接单。` : ''
-  const message = `${acceptedText}取消后订单不会扣除钻石，当前阵容会立即释放。确定取消吗？`
-  if (!(await confirm(message, '取消订单'))) return
+  const message = `${acceptedText}确定取消订单吗？如果已经付款，款项将转人工处理。`
+  if (!(await confirm(message, '取消订单')) || !context.current()) return
 
   cancelling.value = true
   try {
-    await cancelOrder(orderNo.value, '老板在支付前主动取消')
-    success('订单已取消，服务阵容已释放')
+    const result: any = await cancelOrder(context.no, '老板主动取消')
+    if (!context.current()) return
+    if (result?.checkout_payment?.status === 'cancel_pending') {
+      await fetchOrder()
+      toast(result.message || '取消申请已记录，款项正在核实')
+      return
+    }
+    success(result?.message || '订单已取消，服务阵容已释放')
     relaunch('/pages/boss/home/index', { tab: 'home' })
   } catch (error) {
     toast(getErrorMessage(error, '取消订单失败'))
@@ -812,12 +868,19 @@ async function cancelMainOrder() {
 }
 
 async function cancelRenewalOrder() {
-  if (!isRenewal.value || isPaid.value || cancelling.value || !canStartPayment.value) return
-  if (!(await confirm('取消后本次续单不会增加服务时长，也不会扣除钻石，确定取消吗？', '取消续单'))) return
+  if (!isRenewal.value || !canCancelOrder.value || cancelling.value) return
+  const context = paymentContext()
+  if (!(await confirm('确定取消本次续单吗？如果已经付款，款项将转人工处理。', '取消续单')) || !context.current()) return
   cancelling.value = true
   try {
-    await cancelOrder(orderNo.value)
-    success('续单已取消')
+    const result: any = await cancelOrder(context.no)
+    if (!context.current()) return
+    if (result?.checkout_payment?.status === 'cancel_pending') {
+      await fetchOrder()
+      toast(result.message || '取消申请已记录，款项正在核实')
+      return
+    }
+    success(result?.message || '续单已取消')
     if (serviceOrderNo.value) replace('/pages/boss/in-progress/index', { orderNo: serviceOrderNo.value })
   } catch (error) {
     toast(getErrorMessage(error, '取消续单失败'))
@@ -873,15 +936,25 @@ function goReorder() {
 
 onLoad((query) => {
   orderNo.value = String(query?.orderNo || '')
-  restorePendingPaymentState()
 })
 onShow(async () => {
+  const generation = ++visibilityGeneration
+  pageVisible = true
+  if (!(await fetchOrder()) || !pageVisible || generation !== visibilityGeneration) return
+  if (shouldPollPaymentStatus.value) await refreshPaymentStatus(true)
+  if (!pageVisible || generation !== visibilityGeneration) return
   startClock()
   void loadWalletBalance()
-  await fetchOrder()
   if (shouldPollPaymentStatus.value) scheduleConfirmationRefresh()
 })
+function invalidateOrderView() { visibilityGeneration++; readGeneration++; orderInfo.value = null; loading.value = false; clearConfirmationTimer(); stopClock() }
+function sessionChanged() { paymentSessionGeneration++; paying.value = false; cancelling.value = false; pageVisible = false; invalidateOrderView() }
+uni.$on(SESSION_CHANGED_EVENT, sessionChanged); uni.$on(SESSION_EXPIRED_EVENT, sessionChanged)
+onHide(() => { pageVisible = false; invalidateOrderView() })
 onUnload(() => {
+  pageVisible = false
+  invalidateOrderView()
+  uni.$off(SESSION_CHANGED_EVENT, sessionChanged); uni.$off(SESSION_EXPIRED_EVENT, sessionChanged)
   clearConfirmationTimer()
   stopClock()
 })
