@@ -19,13 +19,21 @@ function text(node) {
   return Array.isArray(node.children) ? node.children.map(text).join('') : typeof node.children === 'string' ? node.children : ''
 }
 function page(options = {}) {
-  const requests = [], feedback = [], routes = [], modals = []
+  const requests = [], typeRequests = [], feedback = [], routes = [], modals = []
   const storage = { token: 'synthetic-client-token', admin_token: 'synthetic-admin-token' }
   const showHooks = [], eventHooks = new Map(), timers = new Map(), cache = new Map()
   let now = options.now ?? 1791723600000, timerId = 0, state
   class FixtureDate extends Date { static now() { return now } }
   const uni = {
-    request: request => requests.push(request),
+    request: request => {
+      if (request.url.endsWith('/boss/player-types')) {
+        typeRequests.push(request)
+        if (!options.manualTypes) request.success({ statusCode: 200, data: options.playerTypes || [
+          { id: 1, name: '女陪', priority: 1 }, { id: 2, name: '技术陪', priority: 2 },
+          { id: 3, name: '金牌陪', priority: 3 }, { id: 4, name: '明星陪', priority: 4 }
+        ] })
+      } else requests.push(request)
+    },
     getStorageSync: key => storage[key],
     setStorageSync: (key, value) => { storage[key] = value },
     removeStorageSync: key => { delete storage[key] },
@@ -100,7 +108,9 @@ function page(options = {}) {
     for (const [id, timer] of current) { timers.delete(id); timer.callback() }
     await flush()
   }
-  return { state, uni, requests, feedback, routes, storage, modals, timers, eventHooks, elements, draw, text,
+  async function settleTypes(index, data = [], statusCode = 200) { assert.ok(typeRequests[index], `Missing type request ${index}`); typeRequests[index].success({ statusCode, data }); await flush() }
+  async function failTypes(index) { assert.ok(typeRequests[index], `Missing type request ${index}`); typeRequests[index].fail({ errMsg: 'synthetic type transport failure' }); await flush() }
+  return { state, uni, requests, typeRequests, settleTypes, failTypes, feedback, routes, storage, modals, timers, eventHooks, elements, draw, text,
     api: load('@/api/boss'), show: () => showHooks[0](), settle, fail, flush, runTimers,
     unmount: () => app.unmount(), setNow: value => { now = value }, descriptor }
 }

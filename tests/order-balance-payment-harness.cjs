@@ -5,13 +5,13 @@ const unpaid = () => ({ order_no: 'original-order', paid: false, status: '待支
 const paid = () => ({ status: 'paid', order_no: 'original-order', payment_no: 'payment-1', balance_diamonds: 50 })
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b }); return { promise, resolve, reject } }
 async function setup(t, options = {}) {
-  const life = { load: [], show: [], unload: [] }
+  const life = { load: [], show: [], hide: [], unload: [] }
   const orderNo = options.orderNo || 'original-order'
   const calls = { post: [], login: [], confirm: [], toast: [], success: [], getOrder: [] }
   const wallet = {}
   let f
   const h = harness({
-    '@dcloudio/uni-app': { onLoad: fn => life.load.push(fn), onShow: fn => life.show.push(fn), onUnload: fn => life.unload.push(fn) },
+    '@dcloudio/uni-app': { onLoad: fn => life.load.push(fn), onShow: fn => life.show.push(fn), onHide: fn => life.hide.push(fn), onUnload: fn => life.unload.push(fn) },
     '@/components/orders/OrderSurchargeHost.vue': { default: { render() { return null } } },
     '@/utils/purchaseAvailability': { isIOSDevice: () => true, getClientPlatform: () => 'ios' },
     '@/utils/request': { default: {

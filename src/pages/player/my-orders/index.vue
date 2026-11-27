@@ -24,10 +24,13 @@
           <view v-for="order in orders" :key="order.order_no" class="order-card" @tap="go('/pages/player/order-detail/index', { orderNo: order.order_no })">
             <view class="order-top"><text class="order-no">{{ order.order_no }}</text><text class="club-status" :class="statusClass(order.status)">{{ order.status }}</text></view>
             <view class="info-row"><text>老板</text><text>{{ order.boss_name || '未设置昵称' }}</text></view>
-            <view class="info-row"><text>套餐</text><text>{{ order.package_name }}</text></view>
+            <view class="info-row"><text>套餐</text><text>{{ serviceName(order) }}</text></view>
+            <view v-if="order.content_mode === 'custom'" class="info-row"><text>服务内容</text><text>{{ serviceContent(order) }}</text></view>
+            <view v-if="order.billing_unit" class="info-row"><text>服务计量</text><text>{{ purchasedQuantity(order) }}</text></view>
+            <view v-if="order.estimated_income_fish != null" class="info-row"><text>本人预计收入</text><text>{{ order.estimated_income_fish }} 鱼干</text></view>
             <view v-if="order.game_id" class="info-row"><text>游戏ID/队伍码</text><text>{{ order.game_id }}</text></view>
-            <view class="info-row"><text>订单钻石</text><text class="amount">💎{{ orderDiamonds(order) }}</text></view>
-            <view class="order-bottom"><text>{{ formatOrderTime(order.created_at) }}</text><text v-if="order.status === '待支付'" class="stage-tip">等待老板付款</text><text v-else-if="order.status === '待开打'" class="stage-tip stage-tip--ready">进入详情确认开打</text><text v-else-if="order.status === '进行中'" class="stage-tip stage-tip--ready">进入详情管理服务</text></view>
+            <view class="info-row"><text>{{ order.source === 'staff' ? '订单金额' : '订单钻石' }}</text><text class="amount">{{ order.source === 'staff' ? `¥${yuan(order.total_amount)}` : `💎${orderDiamonds(order)}` }}</text></view>
+            <view class="order-bottom"><text>{{ formatOrderTime(order.created_at) }}</text><text v-if="order.source === 'staff'" class="stage-tip">{{ offlineReceiptText(order) }}</text><text v-else-if="order.status === '待支付'" class="stage-tip">等待老板付款</text><text v-else-if="order.status === '待开打'" class="stage-tip stage-tip--ready">进入详情确认开打</text><text v-else-if="order.status === '进行中'" class="stage-tip stage-tip--ready">进入详情管理服务</text></view>
           </view>
         </view>
         <view v-else class="club-empty">暂无订单</view>
@@ -47,7 +50,8 @@ import { formatDateTime as formatDateTimeValue } from '@/utils/format'
 import { getStorage, removeStorage } from '@/utils/storage'
 import { getErrorMessage, success, toast } from '@/utils/feedback'
 import { go, goMain, replace, backToRoute } from '@/utils/nav'
-import { isApprovedPlayer } from '@/utils/client'
+import { isPlayerHistoryAvailable, getHistoricalPlayer } from '@/utils/client'
+import { serviceName, serviceContent, offlineReceiptText, purchasedQuantity, yuan } from '@/utils/staffCustomOrder'
 
 const player = ref<any>(null)
 const orders = ref<any[]>([])
@@ -74,7 +78,7 @@ async function loadOrderNoticeConfig() { try { const config = await getPlayerOrd
 async function enableOrderNotice() { if (subscribing.value) return; subscribing.value = true; try { const config = await loadOrderNoticeConfig(); if (!config?.enabled || !config.template_id) return toast('通知模板尚未由后台配置'); const accepted = await new Promise<boolean>(resolve => { uni.requestSubscribeMessage({ tmplIds: [config.template_id], success: result => resolve(result[config.template_id] === 'accept'), fail: () => resolve(false) }) }); const result = await confirmPlayerOrderNoticeSubscription(config.template_id, accepted); orderNoticeAvailable.value = Number(result.available_count || 0); if (accepted) success('已开启指定订单提醒'); else toast('你没有同意通知授权，可稍后再次开启') } catch (error) { toast(getErrorMessage(error, '开启提醒失败')) } finally { subscribing.value = false } }
 async function handleLogout() { try { await logoutPlayer() } catch {}; removeStorage('token'); replace('/pages/client/login/index') }
 
-onMounted(async () => { if (!(await isApprovedPlayer())) { toast('请先成为陪玩师'); replace('/pages/player/apply/index'); return }; const token = getStorage<string>('token'); const playerInfo = getStorage<any>('player'); if (!token) { replace('/pages/client/login/index'); return }; if (!playerInfo) { toast('陪玩师信息未同步，请刷新个人中心'); goMain('profile'); return }; player.value = playerInfo; await Promise.all([refreshAll(), loadOrderNoticeConfig()]); refreshTimer = setInterval(refreshAll, 10000) })
+onMounted(async () => { if (!(await isPlayerHistoryAvailable())) { toast('请先成为陪玩师'); replace('/pages/player/apply/index'); return }; const token = getStorage<string>('token'); const playerInfo = getHistoricalPlayer(); if (!token) { replace('/pages/client/login/index'); return }; if (!playerInfo) { toast('当前没有可查询的陪玩历史档案，请返回个人中心'); goMain('profile'); return }; player.value = playerInfo; await Promise.all([refreshAll(), loadOrderNoticeConfig()]); refreshTimer = setInterval(refreshAll, 10000) })
 onUnmounted(() => { if (refreshTimer) clearInterval(refreshTimer) })
 </script>
 

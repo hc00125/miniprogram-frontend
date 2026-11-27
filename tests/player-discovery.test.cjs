@@ -69,7 +69,7 @@ test('selecting the active mode leaves the existing request and seed untouched',
 test('search debounce replaces its timer and clearing the real input keeps mode and filters', async t => {
   const h = page(); t.after(h.unmount)
   h.elements('discovery-tab')[1].props.onTap(); await h.settle(0, [])
-  h.state.activeFilter.value = '女陪'
+  h.state.activeFilter.value = 1
   const input = h.elements('search-input')[0]
   input.props['onUpdate:modelValue']('女'); input.props['onUpdate:modelValue']('女陪')
   await h.flush(); assert.equal(h.timers.size, 1)
@@ -77,11 +77,11 @@ test('search debounce replaces its timer and clearing the real input keeps mode 
   await h.settle(1, [fixturePlayer(1)])
   h.elements('search-clear')[0].props.onTap({ stopPropagation() {} })
   await h.runTimers(); assert.deepEqual(plain(h.requests[2].data), { discovery: 'quality' })
-  assert.equal(h.state.activeFilter.value, '女陪'); await h.settle(2, [])
+  assert.equal(h.state.activeFilter.value, 1); await h.settle(2, [])
 })
 test('rendered local filters, card ratings, patronage/gift/service entries and navigation remain intact', async t => {
   const h = page(); t.after(h.unmount)
-  const fixtures = [fixturePlayer(1), fixturePlayer(2, { type_name: '技术陪', presence_online: false }), fixturePlayer(3, { type_name: '金牌陪', can_be_designated: false }), fixturePlayer(4, { type_name: '明星陪', is_online: false })]
+  const fixtures = [fixturePlayer(1), fixturePlayer(2, { type_id: 2, type_name: '技术陪', presence_online: false }), fixturePlayer(3, { type_id: 3, type_name: '金牌陪', can_be_designated: false }), fixturePlayer(4, { type_id: 4, type_name: '明星陪', is_online: false })]
   h.show(); await h.settle(0, fixtures)
   const expected = [[1, 2, 3, 4], [1], [2], [3], [4], [1, 3, 4]]
   for (let i = 0; i < expected.length; i++) {
@@ -139,10 +139,13 @@ const invalidSeed: PlayerListParams = { shuffle_key: 123 }
   assert.deepEqual(errors.map(e => ts.flattenDiagnosticMessageText(e.messageText, '\n')), [])
   assert.equal(fs.existsSync(filename), false, 'type fixture must stay in memory')
 })
-test('complete template and SCSS are byte-identical to the authorized baseline', t => {
+test('template outside the backend-driven category loop and complete SCSS retain the authorized baseline', t => {
   const crypto = require('node:crypto'), h = page(); t.after(h.unmount)
   const hash = value => crypto.createHash('sha256').update(value).digest('hex')
-  assert.equal(hash(h.descriptor.template.content), 'c9c05737260cd10962ea9ad57df0421eec3ece6663db1278ad865c8654fa1bee')
+  const currentLoop = '<view v-for="filter in filters" :key="filter.id" class="filter" :class="{ active: activeFilter === filter.id }" @tap="activeFilter = filter.id">{{ filter.name }}</view>'
+  const previousLoop = '<view v-for="filter in filters" :key="filter" class="filter" :class="{ active: activeFilter === filter }" @tap="activeFilter = filter">{{ filter }}</view>'
+  assert.equal(h.descriptor.template.content.split(currentLoop).length, 2)
+  assert.equal(hash(h.descriptor.template.content.replace(currentLoop, previousLoop)), 'c9c05737260cd10962ea9ad57df0421eec3ece6663db1278ad865c8654fa1bee')
   assert.equal(hash(h.descriptor.styles[0].content), 'a3e4b7522b718ba6ce960bec2cf2b4cc6964eb064c44ffdc1e7e3aab02a737b9')
 })
 test('unmounted manual refresh never writes loading state or feedback after settlement', async t => {
@@ -224,7 +227,7 @@ test('default random sends a valid page seed stable through onShow, mode switche
   assert.deepEqual(plain(h.requests[4].data), { discovery: 'random', shuffle_key: first.shuffle_key, search: '测试女陪' })
   assert.equal(h.requests[1].data.shuffle_key, first.shuffle_key)
   assert.equal(h.requests[3].data.shuffle_key, first.shuffle_key)
-  h.state.activeFilter.value = '女陪'; await h.flush()
+  h.state.activeFilter.value = 1; await h.flush()
   assert.equal(h.requests.length, 5, 'classification remains the existing local filter')
   await h.settle(4, [fixturePlayer(1)])
 })

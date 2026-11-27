@@ -177,6 +177,8 @@ const isPlayerOnline = computed(() => Boolean(profile.value?.player?.is_online))
 const playerRatingText = computed(() => Number(profile.value?.player?.rating_count || 0) > 0 ? Number(profile.value?.player?.avg_rating || 0).toFixed(1) : '-')
 const statusText = computed(() => {
   if (!isLoggedIn.value) return '游客模式'
+  if (profile.value?.player_status === 'removed') return '陪玩资格已移除 · 普通客户保留'
+  if (profile.value?.player_status === 'inactive') return '陪玩已下线 · 待重新审核'
   if (profile.value?.player_status === 'approved') return '已成为陪玩师'
   if (profile.value?.player_status === 'pending') return '申请审核中'
   if (profile.value?.player_status === 'rejected') return '申请未通过'
@@ -190,18 +192,22 @@ const statusClass = computed(() => ({
 }))
 const playerActionTitle = computed(() => {
   if (!isLoggedIn.value) return '登录后申请'
+  if (profile.value?.player_status === 'removed') return '陪玩资格已移除'
+  if (profile.value?.player_status === 'inactive') return '申请重新审核'
   if (profile.value?.player_status === 'approved') return canAcceptOrders.value ? '抢单大厅' : '接单已暂停'
   if (profile.value?.player_status === 'pending') return '审核中'
   return '申请成为陪玩师'
 })
 const playerActionStatus = computed(() => {
+  if (profile.value?.player_status === 'removed') return '资格已移除'
+  if (profile.value?.player_status === 'inactive') return '待重新审核'
   if (profile.value?.player_status === 'approved' && !canAcceptOrders.value) return '接单已暂停'
   if (profile.value?.player_status === 'pending') return '申请审核中'
   if (profile.value?.player_status === 'rejected') return '申请未通过'
   return ''
 })
-const playerCenterTitle = computed(() => profile.value?.player_status === 'approved' ? '我的接单与评价' : playerActionTitle.value)
-const playerEmptyTitle = computed(() => profile.value?.player_status === 'pending' ? '申请审核中' : (profile.value?.player_status === 'rejected' ? '申请未通过' : '还不是陪玩师'))
+const playerCenterTitle = computed(() => profile.value?.historical_player ? '历史接单与收益' : profile.value?.player_status === 'approved' ? '我的接单与评价' : playerActionTitle.value)
+const playerEmptyTitle = computed(() => profile.value?.player_status === 'removed' ? '陪玩资格已移除，客户身份与历史结算保留' : profile.value?.player_status === 'inactive' ? '已下线，需重新申请审核' : profile.value?.player_status === 'pending' ? '申请审核中' : (profile.value?.player_status === 'rejected' ? '申请未通过' : '还不是陪玩师'))
 
 function openLogin() {
   go('/pages/client/login/index')
@@ -321,6 +327,7 @@ function requireLogin() {
 
 function handlePlayerAction() {
   if (!requireLogin()) return
+  if (profile.value?.player_status === 'removed') return toast('陪玩资格已移除；普通客户购买及历史结算保留，如有疑问请联系客服')
   if (profile.value?.player_status === 'approved') {
     if (!canAcceptOrders.value) {
       toast('管理员已暂停你的接单权限，请到设置页查看')
@@ -336,6 +343,7 @@ function handlePlayerAction() {
 
 function handlePlayerCenterAction() {
   if (!requireLogin()) return
+  if (profile.value?.historical_player) return go('/pages/player/my-orders/index')
   if (profile.value?.player_status === 'approved') {
     go('/pages/player/my-orders/index')
     return

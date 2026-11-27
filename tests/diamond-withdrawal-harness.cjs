@@ -28,9 +28,9 @@ async function setup(t, options = {}) {
   }
   const overrides = {
     // No DOM lifecycle in this renderer; keep real Vue reactivity and SFC event handlers.
-    vue: { ...vue, withDirectives: vnode => vnode },
+    vue: { ...vue, withDirectives: (vnode, directives) => { vnode.testDirectives = directives; return vnode } },
     '@dcloudio/uni-app': { onShow: fn => hooks.show.push(fn), onHide: fn => hooks.hide.push(fn), onUnload: fn => hooks.unload.push(fn) },
-    '@/utils/client': { isApprovedPlayer: async () => options.approved ? options.approved(storage) : true, saveClientProfile: p => { calls.saved.push(p); storage.client_profile = structuredClone(p) } },
+    '@/utils/client': { isPlayerHistoryAvailable: async () => options.approved ? options.approved(storage) : true, isApprovedPlayer: async () => options.approved ? options.approved(storage) : true, saveClientProfile: p => { calls.saved.push(p); storage.client_profile = structuredClone(p) } },
     '@/utils/nav': { replace() {} },
     '@/utils/feedback': { confirm: async (...args) => { calls.confirm.push(args); return options.confirm ? options.confirm(...args) : true }, success: s => calls.success.push(s), toast: s => calls.toast.push(s), getErrorMessage: (e,f) => load('src/utils/feedback.ts').getErrorMessage(e,f) },
     '@/utils/sessionExpiry': { SESSION_EXPIRED_EVENT: 'session:expired', getClientSessionGeneration: () => '0', handleSessionExpiry: () => null }, '@/utils/accountRestriction': { showAccountRestrictionModal: () => {} }

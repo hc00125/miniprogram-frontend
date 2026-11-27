@@ -12,10 +12,10 @@
     "expressions": "76195cf711e90df53f9ce6052277877a9a6f2ffaa6660ad5024defc7105fd0dc"
   },
   "player/my-orders": {
-    "script": "01ee194f7745c7dd257905882854e083a90c176307a019e031ff4b73c4dc98f8",
-    "bindings": "3f21e4c2caaac5450b39fd7261a83b2c9970079d254be0e60ff9cf22fbb90040",
+    "script": "edf46eb644c32a8d00f71885427fe3ec67cecc9d54977738d1c9b9d80536791e",
+    "bindings": "6f14b279a1ce1ec4eecd5db17c2387c7e6f19f40884c7dff6094454e946f9e17",
     "buttons": "4368cb744470faa289e3ba8ffd0e4d10918ece0d6d272662093d668f49e0393d",
-    "expressions": "d313eb8d64051c13e5685bd094305218a805c9f3b43b013aea3ca5dcc1f971f6"
+    "expressions": "213afa626473ea5d167c9482322e9b89e933463fe9feb0dd00d4ce49d438975e"
   },
   "player/profile-settings": {
     "script": "259a1c4a02905d126f3c9fef9db863163c24e0ec3a964ef682701674eda9dbcb",

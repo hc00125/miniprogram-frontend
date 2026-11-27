@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),vue=require('vue')
 const {harness,nodes}=require('./commerce-sfc-harness.cjs')
-const {load,platform}=require('./commerce-integration.test.cjs')
+const {load,platform}=require('./commerce-integration-harness.cjs')
 test('surcharge host states server limits and missing spendable quote despite server can_submit; no total balance fallback',async()=>{
  const d={order_no:'original',required_players:2,eligible:true,can_submit:true,structurally_eligible:true,blockers:['ALLOCATION_UNCONFIRMED'],disabled_reason:'',paid_diamonds:0,processing_diamonds:0,refunded_diamonds:0,amount_options_diamonds:[10,20],min_amount_diamonds:10,max_amount_diamonds:20,records:[],count:0,next:null,previous:null}
  const h=harness({ '@/utils/commerceRelease': {commerceRelease:{orderSurchargeReadSupported:true}},'@/api/commerceRead':{readOrderSurcharge:async()=>d}}),C=h.load('src/components/orders/OrderSurchargeHost.vue').default,scope=vue.effectScope(),props={orderNo:'original'},draw=scope.run(()=>C.setup(props,{expose(){}})),tree=()=>nodes(draw(props,[]))

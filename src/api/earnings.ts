@@ -22,6 +22,8 @@ export interface EarningsOverview {
   debt_offset_total?: number
   can_withdraw: boolean
   withdrawal_block_reason?: string
+  cash_withdrawal_cooldown_hours?: number
+  cash_withdrawal_next_at?: string | null
 }
 
 export interface PlayerEarningItem {
@@ -31,8 +33,11 @@ export interface PlayerEarningItem {
   surcharge_no: string | null
   boss_name?: string | null
   package_name: string
+  spec_name?: string
   gross_amount: number
   commission_rate: number
+  commission_rate_source?: 'purchase_snapshot' | 'order_adjustment' | 'settled' | 'surcharge'
+  commission_rate_source_label?: string
   commission_amount: number
   net_amount: number
   reversed_amount: number
@@ -88,6 +93,11 @@ export interface DiamondWithdrawalCreatePayload {
 }
 export type WithdrawalCreatePayload = CashWithdrawalCreatePayload | DiamondWithdrawalCreatePayload
 
+export type WithdrawalAccountPayload = Pick<CashWithdrawalCreatePayload, 'payment_method' | 'account_name' | 'account_no'>
+export interface WithdrawalAccount extends WithdrawalAccountPayload {
+  withdrawal_no: string
+}
+
 export function getEarningsOverview() {
   return api.get<EarningsOverview>('/player/earnings/overview')
 }
@@ -106,4 +116,12 @@ export function createWithdrawal(payload: WithdrawalCreatePayload) {
 
 export function getDiamondWithdrawal(requestId: string) {
   return api.get<WithdrawalItem>(`/player/earnings/withdrawals/diamond/${requestId}`)
+}
+
+export function getWithdrawalAccount(withdrawalNo: string) {
+  return api.get<WithdrawalAccount>(`/player/earnings/withdrawals/${encodeURIComponent(withdrawalNo)}/account`)
+}
+
+export function updateWithdrawalAccount(withdrawalNo: string, payload: WithdrawalAccountPayload) {
+  return api.post<WithdrawalItem>(`/player/earnings/withdrawals/${encodeURIComponent(withdrawalNo)}/account`, payload)
 }

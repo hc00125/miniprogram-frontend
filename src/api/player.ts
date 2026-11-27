@@ -1,4 +1,11 @@
 import api from '@/utils/request'
+import type { StaffCustomOrderRead } from '@/utils/staffCustomOrder'
+
+export interface PlayerOrderRead extends StaffCustomOrderRead {
+  order_no: string
+  estimated_income_fish?: string | null
+  [key: string]: any
+}
 
 export interface PlayerLoginResult {
   token: string
@@ -30,7 +37,8 @@ export interface PlayerRatingsResult {
   results: PlayerRatingItem[]
 }
 
-export interface DesignationInvitation {
+export interface DesignationInvitation extends StaffCustomOrderRead {
+  estimated_income_fish?: string | null
   order_no: string
   package_name: string
   addon_name?: string | null
@@ -167,14 +175,14 @@ export function getEscortQualification() { return api.get<EscortQualificationRes
 export function submitEscortQualification(payload: { experience: string; evidence_urls: string[] }) {
   return api.post<EscortQualificationResult>('/player/escort-qualification', payload)
 }
-export function getAvailableOrders() { return api.get<any[]>('/player/available-orders') }
+export function getAvailableOrders() { return api.get<PlayerOrderRead[]>('/player/available-orders') }
 export function getAvailableOrdersSummary() { return api.get<AvailableOrdersSummary>('/player/available-orders-summary') }
 export function getDesignationInvitations() { return api.get<DesignationInvitation[]>('/player/designation-invitations') }
 export function acceptDesignation(orderNo: string) { return api.post<{ message: string; order_no: string; status: string }>(`/player/order/${orderNo}/designation/accept`) }
 export function declineDesignation(orderNo: string) { return api.post<{ message: string; order_no: string; status: string }>(`/player/order/${orderNo}/designation/decline`) }
 export function grabOrder(order_no: string, player_id: number) { return api.post('/player/grab', { order_no, player_id }) }
-export function getMyOrders() { return api.get<any[]>('/player/my-orders').then(list => list.filter(order => order.order_type !== 'renewal')) }
-export function getPlayerOrder(orderNo: string) { return api.get<any>(`/player/order/${orderNo}`) }
+export function getMyOrders() { return api.get<PlayerOrderRead[]>('/player/my-orders').then(list => list.filter(order => order.order_type !== 'renewal')) }
+export function getPlayerOrder(orderNo: string) { return api.get<PlayerOrderRead>(`/player/order/${orderNo}`) }
 export function setPlayerOrderKookRoom(orderNo: string, kook_room_number: string) { return api.post<{ order_no: string; kook_room_number: string; message: string }>(`/player/order/${orderNo}/kook-room`, { kook_room_number }) }
 export function confirmPlayerRoomEntry(orderNo: string) { return api.post<RoomEntryConfirmResult>(`/player/order/${orderNo}/room-entry/confirm`) }
 export function startTimer(order_no: string, player_id: number) { return api.post('/player/start-timer', { order_no, player_id }) }

@@ -1,5 +1,6 @@
 <template>
   <view :style="$appThemeStyle" class="club-page apply-page">
+    <view v-if="profile?.player_status === 'removed'" class="warning-banner">陪玩资格已移除，不能再次申请；普通客户与历史结算保留。请联系客服。</view>
     <view class="apply-hero">
       <view class="hero-title">成为<br/>偷吃电竞陪玩师</view>
     </view>
@@ -82,7 +83,7 @@
     </view>
 
     <view class="footer-actions">
-      <button class="club-btn club-btn--primary" :disabled="submitting || audioUploading || needsCustomNickname" @tap="submitApply">{{ needsCustomNickname ? '请先设置公开昵称' : (submitting ? '提交中...' : '提交申请') }}</button>
+      <button class="club-btn club-btn--primary" :disabled="submitting || audioUploading || needsCustomNickname || profile?.player_status === 'removed'" @tap="submitApply">{{ needsCustomNickname ? '请先设置公开昵称' : (submitting ? '提交中...' : '提交申请') }}</button>
     </view>
 
     <view v-if="showRule" class="rule-mask" @tap="showRule = false">
@@ -204,6 +205,7 @@ function validateRealName(value: string) {
 }
 
 async function submitApply() {
+  if (profile.value?.player_status === 'removed') return toast('陪玩资格已移除，请联系客服')
   if (needsCustomNickname.value) {
     toast('申请成为陪玩师前，请先设置公开昵称')
     openAccountSettings()

@@ -1,14 +1,14 @@
 <template>
-  <view :style="$appThemeStyle" class="progress-page">
+  <view :style="$appThemeStyle" class="progress-page" v-if="!staffRedirected">
     <button v-if="orderNo" size="mini" @tap="openOrderComplaint">投诉/售后 · 平台反馈</button>
-    <OrderSurchargeHost v-if="orderNo" :order-no="orderNo" />
+    <OrderSurchargeHost v-if="orderInfo && orderNo" :order-no="orderNo" />
     <view class="status-bar" :class="{ 'status-bar--replacement': replacementActive }"><view class="live-dot" :class="{ waiting: orderInfo?.status === '待开打', danger: replacementActive }"></view><view class="status-copy"><text>{{ statusTitle }}</text><text>{{ statusSub }}</text></view><text class="live-tag">{{ orderInfo?.status || '加载中' }}</text></view>
 
     <view class="hero-card"><text class="hero-title">{{ heroTitle }}</text><view class="timer-card" :class="{ 'timer-card--replacement': replacementActive }"><text>{{ orderInfo?.status === '待开打' ? '当前阶段' : '服务时长' }}</text><text>{{ orderInfo?.status === '待开打' ? '等待开打' : duration }}</text><text>{{ durationStatus }}</text></view><view class="hero-meta"><view><text>订单号</text><text>{{ orderNo || '加载中' }}</text></view><view><text>开始时间</text><text>{{ startTimeText }}</text></view></view></view>
 
     <view v-if="orderInfo?.paid" class="amount-card"><view><text>累计已支付钻石</text><view class="paid-amount"><image class="diamond-unit" :src="uiIcons.diamondLight" mode="aspectFit" /><text>{{ diamond(totalPaidDiamonds) }}</text></view><text>主订单 💎{{ diamond(paidDiamonds) }} · 续单 💎{{ diamond(renewalPaidDiamonds) }}</text></view><view class="shield"><image class="shield-diamond" :src="uiIcons.diamondLight" mode="aspectFit" /></view></view>
 
-    <OrderReplacementCard :order-no="orderNo" :replacement="orderInfo?.replacement" @updated="checkOrder" />
+    <OrderReplacementCard v-if="orderInfo" :order-no="orderNo" :replacement="orderInfo?.replacement" @updated="checkOrder" />
 
     <view v-if="orderInfo && canShowRenewal" class="card renewal-card">
       <view class="card-head"><view><text class="card-title">继续续单</text></view><text class="renewal-count">已续 {{ orderInfo.renewal_count || 0 }} 次</text></view>
@@ -46,7 +46,9 @@ import OrderSurchargeHost from '@/components/orders/OrderSurchargeHost.vue'
 import { uiIcons } from '@/utils/uiIcons'
 function openOrderComplaint() { uni.navigateTo({ url: `/pages/client/complaints/create?order_no=${encodeURIComponent(orderNo.value)}` }) }
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onShow, onHide, onUnload } from '@dcloudio/uni-app'
+import { getStorage, SESSION_CHANGED_EVENT } from '@/utils/storage'
+import { SESSION_EXPIRED_EVENT } from '@/utils/sessionExpiry'
 import OrderReplacementCard from '@/components/OrderReplacementCard.vue'
 import { createRenewal, getOrder } from '@/api/boss'
 import { diamondsFrom, formatDiamonds } from '@/utils/diamonds'
@@ -56,6 +58,7 @@ import { confirm, getErrorMessage, success, toast } from '@/utils/feedback'
 
 const orderNo = ref('')
 const orderInfo = ref<any>(null)
+const staffRedirected = ref(false)
 const duration = ref('00:00:00')
 const renewalUnits = ref(1)
 const renewing = ref(false)
@@ -64,6 +67,7 @@ const now = ref(Date.now())
 const renewalOptions = [1, 2, 3]
 let orderTimer: ReturnType<typeof setInterval> | null = null
 let durationTimer: ReturnType<typeof setInterval> | null = null
+let readGeneration = 0, pageVisible = true, mounted = false
 
 const replacementActive = computed(() => Boolean(orderInfo.value?.replacement?.active))
 const missingSlots = computed(() => Array.from({ length: Math.max(0, Number(orderInfo.value?.required_players || 0) - Number(orderInfo.value?.players?.length || 0)) }, (_, index) => index))
@@ -94,16 +98,40 @@ function stepRank(status: string) { return ({ '待接单': 1, '待支付': 2, '�
 function targetRank(step: string) { return ({ '接单': 2, '付款': 3, '开打': 4, '完成': 5 } as Record<string, number>)[step] || 0 }
 function stepClass(step: string) { const current = stepRank(orderInfo.value?.status); const target = targetRank(step); if (current > target || (step === '完成' && current === 5)) return 'done'; if (current === target || (step === '接单' && current === 1)) return 'active'; return '' }
 function stepIcon(step: string, fallback: string) { return stepClass(step) === 'done' ? '✓' : fallback }
-async function checkOrder() { if (!orderNo.value) return false; try { const res = await getOrder(orderNo.value); orderInfo.value = res; updateDuration(); if (res.status === '待支付') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: orderNo.value }) } else if (res.status === '待接单' && res.replacement?.active) { stopTimers(); replace('/pages/boss/waiting/index', { orderNo: orderNo.value }) } else if (res.status === '已完成') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: orderNo.value }) } else if (res.status === '已取消') { stopTimers(); toast('订单已取消'); goMain('home') } return true } catch (error) { toast(getErrorMessage(error, '订单刷新失败')); return false } }
+async function checkOrder() {
+  const token = getStorage<string>('token'), no = orderNo.value
+  if (!token || !no || !pageVisible || staffRedirected.value) return false
+  const generation = ++readGeneration
+  const current = () => pageVisible && generation === readGeneration && getStorage<string>('token') === token && orderNo.value === no && !staffRedirected.value
+  try {
+    const res = await getOrder(no)
+    if (!current()) return false
+    if (res.source === 'staff' || res.payment_method === 'staff_offline') { staffRedirected.value = true; orderInfo.value = null; stopTimers(); replace('/pages/client/history-order/index', { orderNo: no }); return false }
+    orderInfo.value = res; updateDuration()
+    if (res.status === '待支付') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: no }) }
+    else if (res.status === '待接单' && res.replacement?.active) { stopTimers(); replace('/pages/boss/waiting/index', { orderNo: no }) }
+    else if (res.status === '已完成') { stopTimers(); replace('/pages/boss/payment/index', { orderNo: no }) }
+    else if (res.status === '已取消') { stopTimers(); toast('订单已取消'); goMain('home') }
+    return true
+  } catch (error) { if (current()) toast(getErrorMessage(error, '订单刷新失败')); return false }
+}
 async function handleManualRefresh() { if (refreshing.value) return; refreshing.value = true; try { if (await checkOrder()) success('刷新成功') } finally { refreshing.value = false } }
-async function handleRenewal() { if (!orderInfo.value?.can_renew || renewing.value || replacementActive.value) return; if (!(await confirm(`确认续单${renewalUnits.value}份？\n增加${formatHours(baseHours.value * renewalUnits.value)}，需支付💎${diamond(renewalDiamonds.value)}`, '确认续单'))) return; renewing.value = true; try { const result = await createRenewal(orderNo.value, renewalUnits.value); stopTimers(); success(result.created ? '续单已创建' : '已有待支付续单'); replace('/pages/boss/payment/index', { orderNo: result.order_no }) } catch (error) { toast(getErrorMessage(error, '续单创建失败')) } finally { renewing.value = false } }
-function continueRenewalPayment() { const no = orderInfo.value?.pending_renewal_order_no; if (!no) return; stopTimers(); replace('/pages/boss/payment/index', { orderNo: no }) }
+async function handleRenewal() { const token = getStorage<string>('token'); if (!canUseOnlineActions() || !orderInfo.value?.can_renew || renewing.value || replacementActive.value) return; if (!(await confirm(`确认续单${renewalUnits.value}份？\n增加${formatHours(baseHours.value * renewalUnits.value)}，需支付💎${diamond(renewalDiamonds.value)}`, '确认续单'))) return; if (!canUseOnlineActions() || getStorage<string>('token') !== token) return; renewing.value = true; try { const result = await createRenewal(orderNo.value, renewalUnits.value); stopTimers(); success(result.created ? '续单已创建' : '已有待支付续单'); replace('/pages/boss/payment/index', { orderNo: result.order_no }) } catch (error) { toast(getErrorMessage(error, '续单创建失败')) } finally { renewing.value = false } }
+function continueRenewalPayment() { if (!canUseOnlineActions()) return; const no = orderInfo.value?.pending_renewal_order_no; if (!no) return; stopTimers(); replace('/pages/boss/payment/index', { orderNo: no }) }
 function copyRoom() { const room = orderInfo.value?.kook_room_number; if (room) uni.setClipboardData({ data: room, success: () => success('KOOK房间号已复制') }) }
-function goPayment() { replace('/pages/boss/payment/index', { orderNo: orderNo.value }) }
+function canUseOnlineActions() { return Boolean(pageVisible && !staffRedirected.value && orderInfo.value && getStorage<string>('token')) }
+function goPayment() { if (!canUseOnlineActions()) return; replace('/pages/boss/payment/index', { orderNo: orderNo.value }) }
 function stopTimers() { if (orderTimer) clearInterval(orderTimer); if (durationTimer) clearInterval(durationTimer); orderTimer = null; durationTimer = null }
 onLoad(query => { orderNo.value = String(query?.orderNo || '') })
-onMounted(() => { checkOrder(); orderTimer = setInterval(checkOrder, 5000); durationTimer = setInterval(updateDuration, 1000) })
-onUnmounted(stopTimers)
+function invalidateOrderView() { readGeneration++; orderInfo.value = null; stopTimers() }
+function sessionChanged() { pageVisible = false; invalidateOrderView() }
+function startPolling() { if (!pageVisible || staffRedirected.value) return; stopTimers(); void checkOrder(); orderTimer = setInterval(checkOrder, 5000); durationTimer = setInterval(updateDuration, 1000) }
+uni.$on(SESSION_CHANGED_EVENT, sessionChanged); uni.$on(SESSION_EXPIRED_EVENT, sessionChanged)
+onMounted(() => { mounted = true; startPolling() })
+onShow(() => { if (!pageVisible) { pageVisible = true; if (mounted) startPolling() } })
+onHide(() => { pageVisible = false; invalidateOrderView() })
+function dispose() { pageVisible = false; invalidateOrderView(); uni.$off(SESSION_CHANGED_EVENT, sessionChanged); uni.$off(SESSION_EXPIRED_EVENT, sessionChanged) }
+onUnload(dispose); onUnmounted(dispose)
 const goMain = (tab = 'home') => relaunch('/pages/boss/home/index', { tab })
 </script>
 

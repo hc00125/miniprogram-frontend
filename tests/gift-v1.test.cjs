@@ -1,7 +1,7 @@
 // Synthetic transport only; never invokes production or WeChat payments.
 const fs=require('node:fs'),path=require('node:path')
 const {test}=require('node:test'),assert=require('node:assert/strict')
-const {load,platform}=require('./commerce-integration.test.cjs')
+const {load,platform}=require('./commerce-integration-harness.cjs')
 test('v1 capability uses customer JWT, missing enabled stays false, decimal quote remains exact',async()=>{
  const u=platform(), a=load('src/api/giftCommerce.ts',u)
  let p=a.readGiftCapabilities(12)

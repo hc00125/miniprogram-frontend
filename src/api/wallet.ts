@@ -228,6 +228,13 @@ export async function payOrderWithBalance(orderNo: string) {
       if (error?.code === 'ORDER_PAYMENT_PENDING' || error?.status === 'unknown' || error?.status === 'processing') {
         throw { ...error, balancePaymentUncertain: true }
       }
+      // Only the server's order-bound preflight result proves this POST never
+      // dispatched a new debit. An arbitrary 5xx remains an uncertain write.
+      if (error?.code === 'COIN_REFUND_SYNC_FAILED' && error?.status === 'not_started'
+        && error?.payment_attempted === false && error?.order_no === orderNo
+        && ['refund_sync_login', 'refund_sync'].includes(error?.payment_stage)) {
+        throw { ...error, balancePaymentUncertain: false }
+      }
       if (statusCode < 500 && (
         (statusCode === 400 && error?.code === 'WECHAT_LOGIN_RETRYABLE')
         || isWechatLoginCodeUsed(error)

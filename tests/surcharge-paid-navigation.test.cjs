@@ -58,13 +58,14 @@ test('paid order details do not bounce back to the combined payment page', async
   const source = fs.readFileSync(path.join(__dirname, '../src/pages/boss/payment/index.vue'), 'utf8')
   const body = source.slice(source.indexOf('async function fetchOrder()'), source.indexOf('async function refreshPaymentStatus('))
   const routes = [], orderInfo = vue.ref(null)
-  const bindings = {orderNo: vue.ref('paid-order'), loading: vue.ref(false), loadError: vue.ref(''), orderInfo,
+  const bindings = {getStorage: () => 'fixture-session', staffRedirected: vue.ref(false), pageVisible: true, readGeneration: 0, restorePendingPaymentState() {}, orderNo: vue.ref('paid-order'), loading: vue.ref(false), loadError: vue.ref(''), orderInfo,
     getOrder: async () => ({order_no: 'paid-order', paid: true, status: '已完成', checkout: {
       contract_version: 'surcharge-v2', payment_status: 'paid', surcharge: {amount_diamonds: 100}}}),
     replace: (...args) => routes.push(args), syncPaymentClock() {}, isPaid: vue.ref(true), payError: vue.ref(null),
     clearPendingPaymentState() {}, shouldPollPaymentStatus: vue.ref(false), scheduleConfirmationRefresh() {},
     fetchRatingStatus: async () => {}, getErrorMessage: e => e.message}
-  const run = new Function(...Object.keys(bindings), `${body}; return fetchOrder()`)
+  const compiled = require('typescript').transpileModule(body, {compilerOptions: {target: require('typescript').ScriptTarget.ES2020}}).outputText
+  const run = new Function(...Object.keys(bindings), `${compiled}; return fetchOrder()`)
   assert.equal(await run(...Object.values(bindings)), true)
   assert.deepEqual(routes, [])
 })

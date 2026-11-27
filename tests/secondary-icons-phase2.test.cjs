@@ -94,6 +94,7 @@ test('phase2 approved scripts, directives, button text and monetary interpolatio
      source=source.replace(compact,"<text class=\"renewal-tip\">{{ orderInfo.can_renew ? '续单会生成独立支付订单，可使用已有钻石或微信即时支付；成功后时长自动计入本订单。' : '当前订单暂不能创建新续单，请刷新状态或先处理待支付续单。' }}</text>")
    }
    if(p==='src/pages/shop/checkout/index.vue') source=stripCheckoutV2(source)
+   // Only payment/in-progress/grab contract entries include the approved staff-custom DTO and source guards.
    assert.deepEqual(contract(source),expected[p],p)
  }
 })

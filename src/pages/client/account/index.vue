@@ -160,6 +160,8 @@ const walletLoadFailed = ref(false)
 const accountRestriction = computed(() => getAccountRestrictionView(profile.value))
 const statusText = computed(() => {
   const status = profile.value?.player_status || 'none'
+  if (status === 'removed') return '陪玩资格已移除 · 普通客户保留'
+  if (status === 'inactive') return '陪玩已下线 · 待重新审核'
   if (status === 'approved') return '已成为陪玩师'
   if (status === 'pending') return '申请审核中'
   if (status === 'rejected') return '申请未通过'

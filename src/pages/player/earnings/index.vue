@@ -87,6 +87,7 @@
         <view class="record-head">
           <view>
             <text class="record-title">{{ item.package_name || '陪玩服务' }}</text>
+            <text v-if="item.spec_name" class="record-no">规格：{{ item.spec_name }}</text>
             <text class="record-no">{{ item.source === 'surcharge' ? '加价收益' : '原单收益' }}{{ item.surcharge_no ? ` · ${item.surcharge_no}` : '' }}</text>
             <text class="record-no">老板：{{ item.boss_name || '未设置昵称' }}</text>
             <text class="record-no">订单：{{ item.order_no }}</text>
@@ -95,7 +96,7 @@
         </view>
         <view class="amount-detail">
           <view><text>分配收入</text><text>{{ fish(item.gross_amount) }} 鱼干</text></view>
-          <view><text>平台抽成 {{ Number(item.commission_rate || 0).toFixed(0) }}%</text><text>-{{ fish(item.commission_amount) }} 鱼干</text></view>
+          <view><text>平台抽成 {{ Number(item.commission_rate || 0) }}%（{{ commissionRateSourceLabel(item) }}）</text><text>-{{ fish(item.commission_amount) }} 鱼干</text></view>
           <view v-if="Number(item.reversed_amount || 0) > 0"><text>退款/异常冲销</text><text>-{{ fish(item.reversed_amount) }} 鱼干</text></view>
           <view v-if="Number(item.debt_offset_amount || 0) > 0"><text>抵扣历史欠款</text><text>-{{ fish(item.debt_offset_amount) }} 鱼干</text></view>
           <view class="net-row"><text>订单应得鱼干</text><text>{{ fish(item.net_amount) }}</text></view>
@@ -134,6 +135,22 @@
           <view v-if="item.payment_method !== 'diamonds' && item.transfer_no"><text>转账流水</text><text>{{ item.transfer_no }}</text></view>
           <view v-if="item.reject_reason"><text>处理说明</text><text class="reject-text">{{ item.reject_reason }}</text></view>
         </view>
+        <button v-if="item.status === 'pending_review' && item.payment_method !== 'diamonds'" class="account-edit-link" :data-withdrawal-edit="item.withdrawal_no" :disabled="accountSaving" @tap="openAccountEditor(item)">修改收款信息</button>
+        <view v-if="editingWithdrawalNo === item.withdrawal_no" class="account-edit-form">
+          <text v-if="accountLoading" class="withdraw-tip">收款信息加载中...</text>
+          <block v-if="accountLoaded">
+            <picker data-account-method="true" :range="cashMethodLabels" :value="accountMethodIndex" :disabled="accountSaving" @change="accountMethodIndex = Number($event.detail.value)">
+              <view class="form-row"><text>收款方式</text><text>{{ cashMethodLabels[accountMethodIndex] }} ›</text></view>
+            </picker>
+            <view class="form-row input-row"><text>收款人</text><input v-model="accountForm.account_name" data-account-field="account_name" :disabled="accountSaving" maxlength="80" placeholder="填写实名收款人" /></view>
+            <view class="form-row input-row"><text>收款账号</text><input v-model="accountForm.account_no" data-account-field="account_no" :disabled="accountSaving" maxlength="150" placeholder="填写收款账号" /></view>
+          </block>
+          <text v-if="accountEditError || accountEditBlockReason" class="withdraw-tip reject-text">{{ accountEditError || accountEditBlockReason }}</text>
+          <view class="account-edit-actions">
+            <button class="account-cancel-btn" data-account-cancel="true" :disabled="accountSaving" @tap="resetAccountEditor">取消</button>
+            <button class="account-save-btn" data-account-save="true" :disabled="accountSaving || !!accountEditBlockReason" @tap="saveAccountEditor">{{ accountSaving ? '保存中...' : '保存收款信息' }}</button>
+          </view>
+        </view>
       </view>
       <view v-if="!loading && !withdrawals.length" class="empty-card">暂无提现记录</view>
     </view>
@@ -151,12 +168,14 @@ import {
   getEarningsOverview,
   getWithdrawals,
   getDiamondWithdrawal,
+  getWithdrawalAccount,
+  updateWithdrawalAccount,
   type EarningsOverview,
   type PlayerEarningItem,
   type WithdrawalItem
 } from '@/api/earnings'
 import { confirm, getErrorMessage, success, toast } from '@/utils/feedback'
-import { isApprovedPlayer } from '@/utils/client'
+import { isPlayerHistoryAvailable } from '@/utils/client'
 import { replace } from '@/utils/nav'
 import { getClientProfileApi } from '@/api/client'
 import { saveClientProfile } from '@/utils/client'
@@ -176,12 +195,29 @@ let loadedToken = ''
 let pageEpoch = 0
 let pageActive = true
 let loadSequence = 0
+const cashClock = ref(Date.now())
+let cashCooldownTimer: ReturnType<typeof setTimeout> | undefined
+function clearCashCooldownTimer() {
+  if (cashCooldownTimer !== undefined) clearTimeout(cashCooldownTimer)
+  cashCooldownTimer = undefined
+}
+function updateCashCooldown() {
+  clearCashCooldownTimer()
+  cashClock.value = Date.now()
+  const remaining = new Date(overview.value?.cash_withdrawal_next_at || '').getTime() - cashClock.value
+  if (remaining > 0) cashCooldownTimer = setTimeout(() => {
+    cashClock.value = Date.now()
+    cashCooldownTimer = undefined
+  }, remaining)
+}
 function approvalSession() { return JSON.stringify([uni.getStorageSync('token') || '', getClientSessionGeneration(), pageEpoch]) }
 function sessionToken() {
   const profile = uni.getStorageSync('client_profile')
-  return JSON.stringify([uni.getStorageSync('token') || '', profile?.id, profile?.player?.id, getClientSessionGeneration(), pageEpoch])
+  return JSON.stringify([uni.getStorageSync('token') || '', profile?.id, (profile?.player || profile?.historical_player)?.id, getClientSessionGeneration(), pageEpoch])
 }
 function resetSessionView() {
+  clearCashCooldownTimer()
+  resetAccountEditor()
   pageEpoch++
   loadedToken = ''
   overview.value = null
@@ -200,6 +236,8 @@ uni.$on(SESSION_CHANGED_EVENT, resetSessionView)
 uni.$on(SESSION_EXPIRED_EVENT, resetSessionView)
 onHide(() => { pageActive = false; resetSessionView() })
 onUnload(() => {
+  clearCashCooldownTimer()
+  resetAccountEditor()
   pageActive = false
   pageEpoch++
   uni.$off(SESSION_CHANGED_EVENT, resetSessionView)
@@ -208,12 +246,12 @@ onUnload(() => {
 function currentActor() {
   const profile = uni.getStorageSync('client_profile')
   const playerId = overview.value?.player_id
-  if (!pageActive || !uni.getStorageSync('token') || !loadedToken || loadedToken !== sessionToken() || !playerId || !profile?.id || profile.player?.id !== playerId) throw new Error('登录身份已变化，请刷新收益后重试')
+  if (!pageActive || !uni.getStorageSync('token') || !loadedToken || loadedToken !== sessionToken() || !playerId || !profile?.id || (profile.player || profile.historical_player)?.id !== playerId) throw new Error('登录身份已变化，请刷新收益后重试')
   return { player_id: playerId, profile_id: Number(profile.id) }
 }
 function actorIsCurrent(actor: { player_id: number; profile_id: number }, token: string) {
   const profile = uni.getStorageSync('client_profile')
-  return pageActive && token === sessionToken() && profile?.id === actor.profile_id && profile?.player?.id === actor.player_id
+  return pageActive && token === sessionToken() && profile?.id === actor.profile_id && (profile?.player || profile?.historical_player)?.id === actor.player_id
 }
 
 const methods = [
@@ -224,6 +262,81 @@ const methods = [
   { label: '提现为钻石', value: 'diamonds' as const }
 ]
 const methodLabels = methods.map(item => item.label)
+const cashMethods = methods.filter(item => item.value !== 'diamonds')
+const cashMethodLabels = cashMethods.map(item => item.label)
+const editingWithdrawalNo = ref('')
+const accountLoading = ref(false)
+const accountLoaded = ref(false)
+const accountSaving = ref(false)
+const accountMethodIndex = ref(0)
+const accountForm = reactive({ account_name: '', account_no: '' })
+const accountEditError = ref('')
+let accountEditSequence = 0
+let accountEditorToken = ''
+const accountEditBlockReason = computed(() => {
+  if (accountLoading.value) return '收款信息加载中...'
+  if (!accountLoaded.value) return '请重新打开收款信息后再修改'
+  if (!accountForm.account_name.trim()) return '请填写收款人姓名'
+  if (!accountForm.account_no.trim()) return '请填写收款账号'
+  return ''
+})
+function resetAccountEditor() {
+  accountEditSequence++
+  accountEditorToken = ''
+  editingWithdrawalNo.value = ''
+  accountForm.account_name = ''
+  accountForm.account_no = ''
+  accountMethodIndex.value = 0
+  accountLoading.value = false
+  accountLoaded.value = false
+  accountSaving.value = false
+  accountEditError.value = ''
+}
+async function openAccountEditor(item: WithdrawalItem) {
+  if (accountSaving.value) return
+  try { currentActor() } catch (error) { return toast(getErrorMessage(error, '请刷新收益后重试')) }
+  resetAccountEditor()
+  const token = sessionToken()
+  const sequence = accountEditSequence
+  const no = item.withdrawal_no
+  accountEditorToken = token
+  editingWithdrawalNo.value = no
+  accountLoading.value = true
+  try {
+    const data = await getWithdrawalAccount(no)
+    if (!pageActive || token !== sessionToken() || sequence !== accountEditSequence) return
+    accountForm.account_name = data.account_name
+    accountForm.account_no = data.account_no
+    accountMethodIndex.value = cashMethods.findIndex(method => method.value === data.payment_method)
+    accountLoaded.value = true
+  } catch (error) {
+    if (token === sessionToken() && sequence === accountEditSequence) accountEditError.value = getErrorMessage(error, '收款信息加载失败')
+  } finally {
+    if (token === sessionToken() && sequence === accountEditSequence) accountLoading.value = false
+  }
+}
+async function saveAccountEditor() {
+  if (accountSaving.value || accountEditBlockReason.value) return
+  const token = accountEditorToken
+  if (!pageActive || token !== sessionToken()) { resetAccountEditor(); return }
+  const no = editingWithdrawalNo.value
+  const sequence = accountEditSequence
+  const payload = { payment_method: cashMethods[accountMethodIndex.value].value,
+    account_name: accountForm.account_name.trim(), account_no: accountForm.account_no.trim() }
+  accountSaving.value = true
+  accountEditError.value = ''
+  try {
+    await updateWithdrawalAccount(no, payload)
+    if (!pageActive || token !== sessionToken() || sequence !== accountEditSequence) return
+    resetAccountEditor()
+    success('收款信息已修改')
+    await loadAll()
+  } catch (error) {
+    if (token === sessionToken() && sequence === accountEditSequence) accountEditError.value = getErrorMessage(error, '收款信息修改失败，请重试')
+  } finally {
+    if (token === sessionToken() && sequence === accountEditSequence) accountSaving.value = false
+  }
+}
 const methodIndex = ref(0)
 const isDiamond = computed(() => methods[methodIndex.value].value === 'diamonds')
 const form = reactive({ amount: '', account_name: '', account_no: '', request_note: '' })
@@ -244,6 +357,11 @@ const accountPlaceholder = computed(() => {
   if (method === 'bank') return '银行卡号'
   return '填写收款账号'
 })
+const cashCooldownReason = computed(() => {
+  const next = overview.value?.cash_withdrawal_next_at
+  return !isDiamond.value && next && new Date(next).getTime() > cashClock.value
+    ? `现金提现需间隔60小时，下次可提现时间：${dateTime(next)}` : ''
+})
 const withdrawalBlockReason = computed(() => {
   if (loading.value) return '收益数据加载中，请稍候'
   if (pendingDiamond.value) return isDiamond.value ? '' : '请先选择提现为钻石，恢复原兑换请求'
@@ -255,6 +373,7 @@ const withdrawalBlockReason = computed(() => {
     if (Number(diamondAmount.value) > availableFish.value) return '兑换金额超过可提现余额'
     return ''
   }
+  if (cashCooldownReason.value) return cashCooldownReason.value
   if (!form.amount || !Number.isFinite(withdrawalFish.value)) return '请输入有效的提现鱼干数量'
   if (withdrawalFish.value < minWithdrawalFishValue.value) return `最低提现 ${minWithdrawalFish.value} 鱼干`
   if (withdrawalFish.value > availableFish.value) return '提现金额超过可提现余额'
@@ -264,6 +383,16 @@ const withdrawalBlockReason = computed(() => {
   return ''
 })
 const canSubmit = computed(() => !withdrawalBlockReason.value)
+
+function commissionRateSourceLabel(item: PlayerEarningItem) {
+  switch (item.commission_rate_source) {
+    case 'purchase_snapshot': return item.commission_rate_source_label || '下单时费率'
+    case 'order_adjustment': return item.commission_rate_source_label || '订单调整费率'
+    case 'settled': return item.commission_rate_source_label || '本单结算费率'
+    case 'surcharge': return item.commission_rate_source_label || '加价结算费率'
+    default: return '本单结算费率'
+  }
+}
 
 function money(value?: number | string | null) { return Number(value || 0).toFixed(2) }
 function fish(value?: number | string | null) { return Number(value || 0).toFixed(2) }
@@ -318,8 +447,10 @@ async function loadAll() {
     if (!pageActive || token !== sessionToken() || sequence !== loadSequence) return
     loadedToken = token
     overview.value = overviewResult
+    updateCashCooldown()
     settlements.value = settlementResult.results || []
     withdrawals.value = withdrawalResult.results || []
+    if (editingWithdrawalNo.value && !withdrawals.value.some(item => item.withdrawal_no === editingWithdrawalNo.value && item.status === 'pending_review' && item.payment_method !== 'diamonds')) resetAccountEditor()
   } catch (error) {
     if (token === sessionToken() && sequence === loadSequence) toast(getErrorMessage(error, '收益数据加载失败'))
   } finally {
@@ -460,10 +591,10 @@ onShow(async () => {
   pageActive = true
   if (loadedToken && loadedToken !== sessionToken()) resetSessionView()
   const approval = approvalSession()
-  const approved = await isApprovedPlayer()
+  const approved = await isPlayerHistoryAvailable()
   if (!pageActive || approval !== approvalSession()) return
   if (!approved) {
-    toast('请先成为已通过审核的陪玩师')
+    toast('当前没有可查询的陪玩历史档案')
     replace('/pages/player/apply/index')
     return
   }
@@ -552,6 +683,14 @@ onShow(async () => {
 .record-foot { margin-top: 13rpx; color: var(--ui-muted, #8a9286); font-size: 20rpx; line-height: 1.45; }
 .withdrawal-info { margin-top: 16rpx; }
 .reject-text { color: var(--ui-danger, #a13d35); }
+.account-edit-link { margin: 16rpx 0 0 auto; padding: 0 18rpx; height: 56rpx; line-height: 56rpx; border-radius: 999rpx; color: var(--ui-accent, #1f7c4b); background: var(--ui-soft, #eef8f1); font-size: 22rpx; }
+.account-edit-form { margin-top: 16rpx; padding: 16rpx 20rpx; border-radius: 18rpx; background: var(--ui-soft, #f7faf4); }
+.account-edit-actions { display: flex; gap: 16rpx; margin-top: 18rpx; }
+.account-edit-actions button { flex: 1; margin: 0; min-height: 68rpx; padding: 0 16rpx; line-height: 68rpx; border-radius: 999rpx; font-size: 23rpx; }
+.account-cancel-btn { color: var(--ui-muted, #687665); background: var(--ui-surface, #fff); }
+.account-save-btn { color: #fff; background: var(--ui-primary, #1f7c4b); }
+.account-edit-link::after, .account-edit-actions button::after { border: none; }
+.account-save-btn[disabled] { opacity: .52; }
 .empty-card { margin-top: 20rpx; padding: 60rpx 24rpx; color: var(--ui-muted, #8a9286); text-align: center; font-size: 24rpx; }
 .loading-state { padding: 50rpx 20rpx; color: var(--ui-muted, #8a9286); text-align: center; font-size: 24rpx; }
 </style>

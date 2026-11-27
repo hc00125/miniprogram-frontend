@@ -2,7 +2,15 @@ import { getClientProfileApi, getPlayerApplyStatusApi, submitPlayerApplicationAp
 import type { AccountStatus } from '@/utils/accountRestriction'
 import { diamondsFrom } from '@/utils/diamonds'
 
-export type PlayerApplyStatus = 'none' | 'pending' | 'approved' | 'rejected'
+export type PlayerApplyStatus = 'none' | 'pending' | 'approved' | 'rejected' | 'removed' | 'inactive'
+
+export interface EffectivePlayer {
+  state: PlayerApplyStatus
+  eligible: boolean
+  removed: boolean
+  player_id: number | null
+  removal_operation_id: string | null
+}
 
 export interface VipTierInfo {
   id: number
@@ -57,6 +65,9 @@ export interface ClientProfile {
   avatar_url?: string
   role?: string
   player_status: PlayerApplyStatus
+  player_removed?: boolean
+  effective_player?: EffectivePlayer
+  historical_player?: ClientProfile['player']
   account_status?: AccountStatus
   account_status_text?: string
   account_suspended_until?: string | null
@@ -134,6 +145,8 @@ function accountStatusText(status: AccountStatus) {
 function normalizeProfile(profile: ClientProfile): ClientProfile {
   const avatarUrl = normalizeAvatarUrl(profile.avatarUrl || profile.avatar_url)
   const accountStatus: AccountStatus = profile.account_status || 'active'
+  const state = profile.player_removed || profile.effective_player?.removed ? 'removed' : (profile.effective_player?.state || (profile.player_status === 'approved' && !profile.player ? 'none' : profile.player_status))
+  const eligible = state === 'approved' && Boolean(profile.player) && profile.effective_player?.eligible !== false
   const vip = profile.vip
     ? {
         ...profile.vip,
@@ -188,6 +201,7 @@ function normalizeProfile(profile: ClientProfile): ClientProfile {
     : null
   return {
     ...profile,
+    player_status: state,
     nickname_customized: Boolean(profile.nickname_customized),
     avatarUrl,
     avatar_url: avatarUrl,
@@ -202,7 +216,7 @@ function normalizeProfile(profile: ClientProfile): ClientProfile {
     ),
     vip,
     wallet,
-    player: profile.player || null,
+    player: eligible ? profile.player : null,
     application: profile.application || null
   }
 }
@@ -210,11 +224,25 @@ function normalizeProfile(profile: ClientProfile): ClientProfile {
 export function getClientProfile(): ClientProfile | null {
   const value = uni.getStorageSync(PROFILE_KEY)
   if (!value) return null
-  return normalizeProfile(value as ClientProfile)
+  const profile = normalizeProfile(value as ClientProfile)
+  updatePlayerCache(profile)
+  return profile
+}
+
+function updatePlayerCache(profile: ClientProfile) {
+  if (profile.player_status === 'approved' && profile.player) {
+    uni.setStorageSync('player', profile.player)
+    uni.setStorageSync('player_online_status', profile.player.is_online ? '1' : '0')
+  } else {
+    uni.removeStorageSync('player')
+    uni.removeStorageSync('player_online_status')
+  }
 }
 
 export function saveClientProfile(profile: ClientProfile) {
-  uni.setStorageSync(PROFILE_KEY, normalizeProfile(profile))
+  const current = normalizeProfile(profile)
+  uni.setStorageSync(PROFILE_KEY, current)
+  updatePlayerCache(current)
 }
 
 export function ensureClientProfile() {
@@ -240,7 +268,9 @@ export function ensureClientProfile() {
 }
 
 export async function syncClientProfile() {
+  const token = uni.getStorageSync('token')
   const profile = normalizeProfile(await getClientProfileApi())
+  if (token !== uni.getStorageSync('token')) throw new Error('登录身份已变化')
   saveClientProfile(profile)
   if (profile.player) {
     uni.setStorageSync('player', profile.player)
@@ -278,16 +308,20 @@ export function getPlayerApplication(): PlayerApplication | null {
 }
 
 export async function syncPlayerApplyStatus() {
+  const token = uni.getStorageSync('token')
   const status = await getPlayerApplyStatusApi()
+  if (token !== uni.getStorageSync('token')) throw new Error('登录身份已变化')
   const current = ensureClientProfile()
   const profile = normalizeProfile({
     ...current,
     player_status: status.player_status,
+    player_removed: status.player_removed,
+    effective_player: status.effective_player,
+    historical_player: status.historical_player,
     application: status.application,
     player: status.player
   })
   saveClientProfile(profile)
-  if (status.player) uni.setStorageSync('player', status.player)
   if (status.application) uni.setStorageSync(APPLICATION_KEY, status.application)
   else uni.removeStorageSync(APPLICATION_KEY)
   return status
@@ -300,6 +334,7 @@ export async function submitPlayerApplication(application: Pick<PlayerApplicatio
   saveClientProfile({
     ...profile,
     player_status: 'pending',
+    effective_player: undefined,
     application: payload,
     player: profile.player || null
   })
@@ -309,8 +344,16 @@ export async function submitPlayerApplication(application: Pick<PlayerApplicatio
 export async function isApprovedPlayer() {
   try {
     const status = await syncPlayerApplyStatus()
-    return status.player_status === 'approved'
+    return status.effective_player?.eligible === true && status.player_status === 'approved' && Boolean(status.player)
   } catch {
-    return getClientProfile()?.player_status === 'approved'
+    return false
   }
+}
+export function getHistoricalPlayer() {
+  const profile = getClientProfile()
+  return profile?.player || profile?.historical_player || null
+}
+
+export async function isPlayerHistoryAvailable() {
+  try { await syncClientProfile(); return Boolean(getHistoricalPlayer()) } catch { return false }
 }

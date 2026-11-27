@@ -20,7 +20,7 @@
       <text class="search-meta">{{ searchSummary }}</text>
     </view>
 
-    <scroll-view scroll-x class="filters" show-scrollbar="false"><view v-for="filter in filters" :key="filter" class="filter" :class="{ active: activeFilter === filter }" @tap="activeFilter = filter">{{ filter }}</view></scroll-view>
+    <scroll-view scroll-x class="filters" show-scrollbar="false"><view v-for="filter in filters" :key="filter.id" class="filter" :class="{ active: activeFilter === filter.id }" @tap="activeFilter = filter.id">{{ filter.name }}</view></scroll-view>
 
     <view class="players">
       <view v-for="player in filteredPlayers" :key="player.id" class="player-card" :class="{ 'player-card--crowned': crownedPlayers[player.id] }" @tap="openPlayerDetail(player)">
@@ -53,16 +53,22 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { getPlayerList, type OnlinePlayer } from '@/api/boss'
+import { getPlayerList, getPlayerTypes, type OnlinePlayer, type PlayerType } from '@/api/boss'
 import MainBottomTabs from '@/components/MainBottomTabs.vue'
 import GiftHost from '@/components/gifts/GiftHost.vue'
 import PatronageCrowns from '@/components/PatronageCrowns.vue'
 import { relaunch, navigateToTab, type MainTab, go } from '@/utils/nav'
 import { success, toast } from '@/utils/feedback'
 
-const filters = ['全部', '女陪', '技术陪', '金牌陪', '明星陪', '在线']
+type PlayerFilterId = 'all' | 'online' | number
+const playerTypes = ref<PlayerType[]>([])
+const filters = computed<Array<{ id: PlayerFilterId; name: string }>>(() => [
+  { id: 'all', name: '全部' },
+  ...playerTypes.value.map(type => ({ id: type.id, name: type.name })),
+  { id: 'online', name: '在线' }
+])
 const discoveryMode = ref<'random' | 'quality'>('random')
-const activeFilter = ref('全部')
+const activeFilter = ref<PlayerFilterId>('all')
 const loaded = ref(false)
 const players = ref<OnlinePlayer[]>([])
 const crownedPlayers = ref<Record<number, boolean>>({})
@@ -71,6 +77,7 @@ const searchFocused = ref(false)
 const refreshing = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let fetchSequence = 0
+let typeFetchSequence = 0
 let disposed = false
 let shuffleCounter = 0
 function createShuffleKey() { return `${Date.now().toString(36)}-${(++shuffleCounter).toString(36)}-${Math.random().toString(36).slice(2, 14)}` }
@@ -78,15 +85,30 @@ let shuffleKey = createShuffleKey()
 
 const visiblePlayers = computed(() => players.value)
 const filteredPlayers = computed(() => {
-  if (activeFilter.value === '全部') return visiblePlayers.value
-  if (activeFilter.value === '在线') return visiblePlayers.value.filter(player => player.presence_online)
-  return visiblePlayers.value.filter(player => player.type_name === activeFilter.value)
+  if (activeFilter.value === 'all') return visiblePlayers.value
+  if (activeFilter.value === 'online') return visiblePlayers.value.filter(player => player.presence_online)
+  return visiblePlayers.value.filter(player => player.type_id === activeFilter.value)
 })
 const normalizedSearchKeyword = computed(() => searchKeyword.value.trim())
-const searchSummary = computed(() => normalizedSearchKeyword.value ? `找到 ${filteredPlayers.value.length} 位相关陪玩` : activeFilter.value !== '全部' ? `当前分类 ${filteredPlayers.value.length} 位陪玩` : `共 ${visiblePlayers.value.length} 位陪玩`)
+const searchSummary = computed(() => normalizedSearchKeyword.value ? `找到 ${filteredPlayers.value.length} 位相关陪玩` : activeFilter.value !== 'all' ? `当前分类 ${filteredPlayers.value.length} 位陪玩` : `共 ${visiblePlayers.value.length} 位陪玩`)
 const emptyText = computed(() => normalizedSearchKeyword.value ? `没有找到“${normalizedSearchKeyword.value}”相关陪玩` : '暂无符合条件的陪玩')
 function selectDiscoveryMode(mode: 'random' | 'quality') { if (discoveryMode.value === mode) return; discoveryMode.value = mode; void fetchPlayers() }
 function normalizeOnlineValue(value: unknown) { return value === true || value === 1 || value === '1' || value === 'true' }
+
+async function fetchPlayerTypes() {
+  if (disposed) return false
+  const sequence = ++typeFetchSequence
+  try {
+    const list = await getPlayerTypes()
+    if (disposed || sequence !== typeFetchSequence) return false
+    playerTypes.value = list || []
+    if (typeof activeFilter.value === 'number' && !playerTypes.value.some(type => type.id === activeFilter.value)) activeFilter.value = 'all'
+    return true
+  } catch {
+    if (!disposed && sequence === typeFetchSequence) toast('陪玩分类刷新失败，请稍后重试')
+    return false
+  }
+}
 
 async function fetchPlayers() {
   if (disposed) return false
@@ -102,11 +124,11 @@ async function fetchPlayers() {
     return false
   } finally { if (sequence === fetchSequence) loaded.value = true }
 }
-async function handleManualRefresh() { if (disposed || refreshing.value) return; refreshing.value = true; if (discoveryMode.value === 'random') shuffleKey = createShuffleKey(); try { if (await fetchPlayers()) success('刷新成功') } finally { if (!disposed) refreshing.value = false } }
+async function handleManualRefresh() { if (disposed || refreshing.value) return; refreshing.value = true; if (discoveryMode.value === 'random') shuffleKey = createShuffleKey(); try { const [typesUpdated, playersUpdated] = await Promise.all([fetchPlayerTypes(), fetchPlayers()]); if (typesUpdated && playersUpdated && !disposed) success('刷新成功') } finally { if (!disposed) refreshing.value = false } }
 function clearSearch() { searchKeyword.value = '' }
 watch(searchKeyword, () => { ++fetchSequence; if (searchTimer) clearTimeout(searchTimer); searchTimer = setTimeout(fetchPlayers, 300) }, { flush: 'sync' })
-onShow(fetchPlayers)
-onUnmounted(() => { disposed = true; ++fetchSequence; if (searchTimer) clearTimeout(searchTimer); searchTimer = undefined })
+onShow(() => { void fetchPlayerTypes(); void fetchPlayers() })
+onUnmounted(() => { disposed = true; ++fetchSequence; ++typeFetchSequence; if (searchTimer) clearTimeout(searchTimer); searchTimer = undefined })
 function openPlayerDetail(player: OnlinePlayer) { if (player.can_be_designated === false) return toast('该陪玩当前不接受指定'); go('/pages/player/detail/index', { playerId: player.id }) }
 function openPlayerPatronage(player: OnlinePlayer) { go('/pages/client/patronage/index', { playerId: player.id }) }
 function handleMainTabSelect(tab: MainTab) { if (tab === 'home' || tab === 'order') { relaunch('/pages/boss/home/index', { tab }); return }; if (tab === 'players') return; navigateToTab(tab as 'query' | 'profile') }

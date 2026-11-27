@@ -54,6 +54,7 @@ test('shop SFC keeps home/cart/badge and designated product visibility without f
 })
 test('all seven real SFCs preserve the approved scripts, directives, button markup and interpolations byte-for-byte', () => {
   const hash = s => require('node:crypto').createHash('sha256').update(s).digest('hex')
+  // Only player/my-orders reflects the approved staff-custom read DTO; six unrelated pages remain fixed.
   const contracts = require('./secondary-icons-contracts.json')
   // Fixtures include only approved copy/visibility changes; action and amount hashes remain guarded.
   for (const [page, expected] of Object.entries(contracts)) {

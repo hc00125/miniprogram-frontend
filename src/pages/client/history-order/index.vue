@@ -3,7 +3,26 @@
     <view v-if="!loggedIn" class="card"><text>请先登录查看自己的订单</text><button class="primary" @tap="go('/pages/client/login/index')">微信登录</button></view>
     <template v-else>
       <view v-if="errorText" class="card error">{{ errorText }}</view>
-      <view v-if="order" class="card"><view class="heading"><text class="title">{{ order.package_name }}</text><text class="badge">{{ order.status }}</text></view><text class="sub">客服代派 · 线下收款</text><text class="amount">¥{{ amountText }}</text><text class="hint">此订单已由客服确认线下收款，无需在小程序再次付款。</text><view class="row"><text>订单号</text><text selectable>{{ order.order_no }}</text></view><view class="row"><text>商品规格</text><text>{{ order.spec_name_snapshot || '默认规格' }}</text></view><view class="row"><text>服务人数</text><text>{{ order.required_players }} 人</text></view><view class="row"><text>时长 / 份数</text><text>{{ order.booked_hours }}</text></view><view v-if="order.kook_room_number" class="row"><text>KOOK房间</text><text selectable>{{ order.kook_room_number }}</text></view><view v-if="order.game_id" class="row"><text>游戏 / 房间</text><text selectable>{{ order.game_id }}</text></view><view class="note"><text>服务备注</text><text class="sub">{{ order.boss_note || '无' }}</text></view></view>
+      <view v-if="order" class="card">
+        <view class="heading"><text class="title">{{ serviceName(order) }}</text><text class="badge">{{ order.status }}</text></view>
+        <text class="sub">{{ offlineReceiptText(order) }}</text><text class="amount">¥{{ amountText }}</text>
+        <text class="hint">此客服线下订单由原客服处理收款和售后，请勿在小程序重复付款。</text>
+        <view class="row"><text>订单号</text><text selectable>{{ order.order_no }}</text></view>
+        <view v-if="order.content_mode !== 'custom'" class="row"><text>商品规格</text><text>{{ order.spec_name_snapshot || '默认规格' }}</text></view>
+        <view class="row"><text>服务人数</text><text>{{ order.required_players }} 人</text></view>
+        <view class="row"><text>{{ order.billing_unit === 'order' ? '服务计量' : '原购时长' }}</text><text>{{ purchasedQuantity(order) }}</text></view>
+        <view v-if="order.billing_unit !== 'order'" class="row"><text>当前有效时长</text><text>{{ currentQuantity(order) }}</text></view>
+        <view v-if="order.billing_unit !== 'order'" class="row"><text>累计服务时长</text><text>{{ cumulativeQuantity(order) }}</text></view>
+        <template v-if="order.content_mode === 'custom'">
+          <view class="row"><text>原购单价</text><text>¥{{ yuan(order.unit_price_yuan) }}/{{ order.billing_unit === 'order' ? '单' : '小时' }}</text></view>
+          <view class="row"><text>原购金额</text><text>¥{{ yuan(order.purchased_amount_yuan) }}</text></view>
+        </template>
+        <view v-if="order.renewal_count" class="row"><text>续单金额</text><text>¥{{ yuan(order.renewal_total_amount ?? order.renewal_paid_amount) }}</text></view>
+        <view v-if="order.kook_room_number" class="row"><text>KOOK房间</text><text selectable>{{ order.kook_room_number }}</text></view>
+        <view v-if="order.game_id" class="row"><text>游戏 / 房间</text><text selectable>{{ order.game_id }}</text></view>
+        <view class="note"><text>{{ order.content_mode === 'custom' ? '服务内容 / 完成要求' : '服务备注' }}</text><text class="sub">{{ serviceContent(order) || '无' }}</text></view>
+      </view>
+      <view v-if="order?.target_players?.length" class="card"><text class="section-title">指定邀请名单</text><view v-for="target in order.target_players" :key="target.id" class="row"><text>{{ target.name }}</text><text>{{ invitationStatusText(target.status) }}</text></view></view>
       <view v-if="order" class="card"><text class="section-title">服务陪玩</text><text v-if="!order.players?.length" class="sub">等待陪玩接单</text><view v-for="player in order.players || []" :key="player.id" class="row"><text>{{ player.name }}</text><text>{{ player.status }}</text></view></view>
       <view v-if="!order && loading" class="card sub">正在查询订单…</view>
       <button class="primary" :disabled="loading" :loading="loading" @tap="load">刷新订单</button>
@@ -19,9 +38,10 @@ import { getStorage, SESSION_CHANGED_EVENT } from '@/utils/storage'
 import { SESSION_EXPIRED_EVENT } from '@/utils/sessionExpiry'
 import { go } from '@/utils/nav'
 import { getErrorMessage } from '@/utils/feedback'
+import { serviceName, serviceContent, offlineReceiptText, yuan, purchasedQuantity, currentQuantity, cumulativeQuantity, invitationStatusText } from '@/utils/staffCustomOrder'
 const order = ref<any>(null), loading = ref(false), loggedIn = ref(false), errorText = ref('')
 let orderNo = '', generation = 0
-const amountText = computed(() => Number(order.value?.total_amount || 0).toFixed(2))
+const amountText = computed(() => yuan(order.value?.total_amount))
 function reset() { generation++; order.value = null; loading.value = false; errorText.value = ''; loggedIn.value = !!getStorage<string>('token') }
 async function load() {
   const token = getStorage<string>('token') || ''; loggedIn.value = !!token

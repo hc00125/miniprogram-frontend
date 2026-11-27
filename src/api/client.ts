@@ -15,6 +15,9 @@ export interface WechatLoginResult {
 
 export interface ApplyStatusResult {
   player_status: ClientProfile['player_status']
+  player_removed: boolean
+  effective_player: NonNullable<ClientProfile['effective_player']>
+  historical_player?: ClientProfile['player']
   application: PlayerApplication | null
   player: ClientProfile['player'] | null
 }

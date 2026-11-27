@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict')
-const {load,platform}=require('./commerce-integration.test.cjs')
+const {load,platform}=require('./commerce-integration-harness.cjs')
 const q={gift_code:'rose',quantity:1,mode:'direct',recipient_id:12,price_version:'a'.repeat(64),commission_version:0,total_diamonds:10,available_diamonds:'10.5',policy_version:'v1',can_submit:true,blockers:[]}
 const cap={purchase_enabled:true,purchase_supported:true,quote_supported:true,recipient_eligible:true,max_quantity:2,max_diamonds:20,daily_diamonds:100,policy_version:'v1',blockers:[]}
 function setup(){const u=platform();u.store.client_profile={id:1};const calls=[],d={quoteGift:async()=>({...q}),purchaseGift:async(...args)=>{calls.push(['post',...args]);throw new Error('lost response')},readGiftPurchaseByKey:async key=>{calls.push(['get',key]);throw {statusCode:404}},readGiftPurchase:async no=>{calls.push(['no',no]);return {purchase_no:no,payment_status:'paid',amount_diamonds:10,blockers:[]}},login:async()=> 'fresh-secret-code',key:()=> 'fixture-original'};const a=load('src/utils/giftCheckout.ts',u);return {u,calls,d,a}}
