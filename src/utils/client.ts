@@ -120,7 +120,7 @@ export function setPlayerOnlineStatus(online: boolean) {
 }
 
 export function getPlayerOnlineStatus(): boolean {
-  const value = uni.getStorageSync<string>('player_online_status')
+  const value: unknown = uni.getStorageSync('player_online_status')
   if (value === '' || value === null || value === undefined) {
     const player = uni.getStorageSync<any>('player')
     return Boolean(player?.is_online)

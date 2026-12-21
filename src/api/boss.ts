@@ -100,6 +100,12 @@ export interface BossOrderListItem {
   total_amount: number
   paid: boolean
   created_at: string
+  required_players?: number
+  booked_hours?: number
+  players?: Array<{
+    id: number | string
+    name?: string
+  }>
 }
 
 export interface OrderCreateItemPayload {
