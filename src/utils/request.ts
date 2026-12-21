@@ -1,8 +1,12 @@
-const DEFAULT_BASE_URL = 'https://api.huc125.cn/api'
+const baseUrl = (import.meta.env.VITE_BASE_URL as string | undefined)?.trim()
 
-export const BASE_URL = import.meta.env.VITE_BASE_URL || DEFAULT_BASE_URL
+if (!baseUrl) {
+  throw new Error('VITE_BASE_URL is required: configure it in .env.development or .env.production')
+}
 
-export type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'
+export const BASE_URL = baseUrl
+
+export type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
 const PLAYER_PREFIXES = ['/player/', '/chat/', '/client/']
 const ADMIN_PREFIXES = ['/admin/']
